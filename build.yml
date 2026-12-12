@@ -1,0 +1,19 @@
+name: Build MAX Watch probe
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - run: xcodebuild -project MaxForWatch2.xcodeproj -scheme MaxForWatch2 -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/MaxForWatch2.app Payload/
+          test -d Payload/MaxForWatch2.app/Watch/MaxWatch.app
+          zip -qr MaxForWatch2.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MAX-Watch-Probe
+          path: MaxForWatch2.ipa
