@@ -1,6 +1,7 @@
 import SwiftUI
 import Foundation
 import Security
+import WatchConnectivity
 
 struct Chat: Decodable, Identifiable { let id: String; let title: String }
 struct Message: Decodable, Identifiable { let id: String; let sender: String; let text: String }
@@ -46,20 +47,59 @@ struct API {
         var item: CFTypeRef?
         if SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess, let d = item as? Data, let value = try? JSONDecoder().decode(Settings.self, from: d) { settings = value }
     }
-    func save(_ value: Settings) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
+    @discardableResult
+    func save(_ value: Settings) -> Bool {
+        let value = Settings(address: value.address.trimmingCharacters(in: .whitespacesAndNewlines),
+                             key: value.key.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let url = URLComponents(string: value.address), url.scheme == "https",
+              url.host != nil, url.user == nil, url.password == nil, url.query == nil,
+              url.fragment == nil, url.path.isEmpty || url.path == "/",
+              !value.key.isEmpty else { status = "Проверь HTTPS-адрес и ключ"; return false }
+        guard let data = try? JSONEncoder().encode(value) else { return false }
         var code = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if code == errSecItemNotFound {
             var q = query; q[kSecValueData as String] = data; q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             code = SecItemAdd(q as CFDictionary, nil)
         }
-        guard code == errSecSuccess else { status = "Не удалось сохранить ключ"; return }
+        guard code == errSecSuccess else { status = "Не удалось сохранить ключ"; return false }
         settings = value; status = "Сохранено"
+        return true
+    }
+}
+final class WatchPairing: NSObject, ObservableObject, WCSessionDelegate {
+    private var store: Store?
+    @MainActor func start(store: Store) {
+        self.store = store
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        if session.delegate !== self { session.delegate = self; session.activate() }
+        if session.activationState == .activated { receive(session.receivedApplicationContext) }
+    }
+    func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
+        guard state == .activated else { return }
+        let context = session.receivedApplicationContext
+        DispatchQueue.main.async { self.receive(context) }
+    }
+    func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        DispatchQueue.main.async { self.receive(applicationContext) }
+    }
+    @MainActor private func receive(_ context: [String: Any]) {
+        guard let id = context["setupID"] as? String, UUID(uuidString: id) != nil,
+              let address = context["address"] as? String, let key = context["key"] as? String,
+              let store = store else { return }
+        let ok = store.save(Settings(address: address, key: key))
+        store.status = ok ? "Настройки получены с iPhone" : "Не удалось принять настройки"
+        try? WCSession.default.updateApplicationContext(["setupAck": id, "ok": ok])
     }
 }
 @main struct MaxWatchApp: App {
     @StateObject private var store = Store()
-    var body: some Scene { WindowGroup { ChatsView(store: store) } }
+    @StateObject private var pairing = WatchPairing()
+    var body: some Scene {
+        WindowGroup {
+            ChatsView(store: store).onAppear { pairing.start(store: store) }
+        }
+    }
 }
 struct ChatsView: View {
     @ObservedObject var store: Store
@@ -72,6 +112,7 @@ struct ChatsView: View {
                 NavigationLink("Подключение") { Setup(store: store) }
                 Button("Обновить") { Task { await load() } }.disabled(busy)
                 if busy { ProgressView() }
+                if !store.status.isEmpty { Text(store.status).font(.caption) }
                 if !status.isEmpty { Text(status).font(.caption) }
                 ForEach(chats) { chat in
                     NavigationLink { Conversation(chat: chat, settings: store.settings) } label: { Label(chat.title, systemImage: "bubble.left.fill") }
@@ -97,6 +138,7 @@ struct Setup: View {
             SecureField("Ключ сервера", text: $draft.key)
             Button("Сохранить") { store.save(draft) }
             Text(store.status).font(.caption)
+            Text("Можно вставить адрес и ключ в MAX Watch на iPhone и отправить на часы.").font(.caption2)
             Text("Только свой сервер. Ключ — не пароль MAX.").font(.caption2)
         }.navigationTitle("Подключение").onAppear { draft = store.settings }
     }

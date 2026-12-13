@@ -1,4 +1,4 @@
-name: MAX Watch 0.3
+name: MAX Watch 0.4
 on:
   push:
     branches: [main]
@@ -20,12 +20,12 @@ jobs:
           mkdir -p Payload
           ditto out/Build/Products/Release-iphoneos/MaxForWatch2.app Payload/MaxForWatch2.app
           test -x Payload/MaxForWatch2.app/Watch/MaxWatch.app/MaxWatch
-          zip -qry MAX-Watch-0.3.ipa Payload
-          unzip -tq MAX-Watch-0.3.ipa
+          zip -qry MAX-Watch-0.4.ipa Payload
+          unzip -tq MAX-Watch-0.4.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: MAX-Watch-0.3
-          path: MAX-Watch-0.3.ipa
+          name: MAX-Watch-0.4
+          path: MAX-Watch-0.4.ipa
           if-no-files-found: error
   release:
     needs: build
@@ -35,9 +35,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: MAX-Watch-0.3
+          name: MAX-Watch-0.4
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create v0.3-watch MAX-Watch-0.3.ipa --target "$GITHUB_SHA" --title "MAX Watch 0.3 (experimental)" --notes "Unsigned independent watch client. Requires a private HTTPS bridge and personal MAX login. See README. Not tested on real watches."
+          if gh release view v0.4-watch >/dev/null 2>&1; then
+            gh release upload v0.4-watch MAX-Watch-0.4.ipa --clobber
+          else
+            gh release create v0.4-watch MAX-Watch-0.4.ipa --target "$GITHUB_SHA" --title "MAX Watch 0.4 (experimental)" --notes "iPhone setup transfers server URL and key to the watch via WatchConnectivity. Unsigned IPA. Requires existing private HTTPS bridge. Device testing pending."
+          fi
