@@ -195,9 +195,16 @@ struct Conversation: View {
                     }
                 }
             }
+            NavigationLink {
+                RussianKeyboard(draft: $draft)
+            } label: {
+                Label("Русская клавиатура", systemImage: "keyboard")
+                    .font(.callout)
+            }
+            .disabled(busy)
             TextField("Ответ", text: $draft).disabled(busy).onChange(of: draft) { _, _ in operation = UUID().uuidString }
             Button("Отправить") { confirm = true }.disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }.navigationTitle(chat.title).task { await load() }
+        }.navigationTitle(chat.title).task { if messages.isEmpty { await load() } }
         .confirmationDialog("Отправить сообщение?", isPresented: $confirm) {
             Button("Отправить") { Task { await send() } }; Button("Отмена", role: .cancel) {}
         }

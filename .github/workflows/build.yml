@@ -1,4 +1,4 @@
-name: MAX Watch 0.6
+name: MAX Watch 0.7
 on:
   push:
     branches: [main]
@@ -23,12 +23,12 @@ jobs:
           test -x Payload/MaxForWatch2.app/Watch/MaxWatch.app/MaxWatch
           test -s Payload/MaxForWatch2.app/Assets.car
           test -s Payload/MaxForWatch2.app/Watch/MaxWatch.app/Assets.car
-          zip -qry MAX-Watch-0.6.ipa Payload
-          unzip -tq MAX-Watch-0.6.ipa
+          zip -qry MAX-Watch-0.7.ipa Payload
+          unzip -tq MAX-Watch-0.7.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: MAX-Watch-0.6
-          path: MAX-Watch-0.6.ipa
+          name: MAX-Watch-0.7
+          path: MAX-Watch-0.7.ipa
           if-no-files-found: error
   release:
     needs: build
@@ -38,13 +38,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: MAX-Watch-0.6
+          name: MAX-Watch-0.7
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view v0.6-watch >/dev/null 2>&1; then
-            gh release upload v0.6-watch MAX-Watch-0.6.ipa --clobber
+          if gh release view v0.7-watch >/dev/null 2>&1; then
+            gh release upload v0.7-watch MAX-Watch-0.7.ipa --clobber
           else
-            gh release create v0.6-watch MAX-Watch-0.6.ipa --target "$GITHUB_SHA" --title "MAX Watch 0.6 (experimental)" --notes "Иконка для iPhone и Apple Watch. Просмотр фото, пересланных изображений и снимков из файлов. Обновите сервер на ПК до 0.6. Для установки подпишите IPA через WatchBridge."
+            gh release create v0.7-watch MAX-Watch-0.7.ipa --target "$GITHUB_SHA" --title "MAX Watch 0.7 (experimental)" --notes "Встроенная русская клавиатура для ответов на часах. Совместима с сервером 0.6. Для установки подпишите IPA через WatchBridge."
           fi
