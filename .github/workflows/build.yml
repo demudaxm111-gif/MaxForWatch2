@@ -1,4 +1,4 @@
-name: MAX Watch 0.4
+name: MAX Watch 0.5
 on:
   push:
     branches: [main]
@@ -20,12 +20,12 @@ jobs:
           mkdir -p Payload
           ditto out/Build/Products/Release-iphoneos/MaxForWatch2.app Payload/MaxForWatch2.app
           test -x Payload/MaxForWatch2.app/Watch/MaxWatch.app/MaxWatch
-          zip -qry MAX-Watch-0.4.ipa Payload
-          unzip -tq MAX-Watch-0.4.ipa
+          zip -qry MAX-Watch-0.5.ipa Payload
+          unzip -tq MAX-Watch-0.5.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: MAX-Watch-0.4
-          path: MAX-Watch-0.4.ipa
+          name: MAX-Watch-0.5
+          path: MAX-Watch-0.5.ipa
           if-no-files-found: error
   release:
     needs: build
@@ -35,13 +35,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: MAX-Watch-0.4
+          name: MAX-Watch-0.5
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view v0.4-watch >/dev/null 2>&1; then
-            gh release upload v0.4-watch MAX-Watch-0.4.ipa --clobber
+          if gh release view v0.5-watch >/dev/null 2>&1; then
+            gh release upload v0.5-watch MAX-Watch-0.5.ipa --clobber
           else
-            gh release create v0.4-watch MAX-Watch-0.4.ipa --target "$GITHUB_SHA" --title "MAX Watch 0.4 (experimental)" --notes "iPhone setup transfers server URL and key to the watch via WatchConnectivity. Unsigned IPA. Requires existing private HTTPS bridge. Device testing pending."
+            gh release create v0.5-watch MAX-Watch-0.5.ipa --target "$GITHUB_SHA" --title "MAX Watch 0.5 (experimental)" --notes "Chat titles, sender names, avatars and photo viewing. Requires the 0.5 Windows bridge. Unsigned IPA for watchOS 10 and iOS 17."
           fi

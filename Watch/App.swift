@@ -1,10 +1,11 @@
 import SwiftUI
 import Foundation
 import Security
+import ImageIO
 import WatchConnectivity
 
-struct Chat: Decodable, Identifiable { let id: String; let title: String }
-struct Message: Decodable, Identifiable { let id: String; let sender: String; let text: String }
+struct Chat: Decodable, Identifiable { let id: String; let title: String; let avatar: String? }
+struct Message: Decodable, Identifiable { let id: String; let sender: String; let text: String; let photos: [String]? }
 struct Ack: Decodable { let ok: Bool }
 struct Outgoing: Encodable { let text: String; let operation_id: String }
 struct Failure: LocalizedError { let errorDescription: String?; init(_ s: String) { errorDescription = s } }
@@ -115,7 +116,10 @@ struct ChatsView: View {
                 if !store.status.isEmpty { Text(store.status).font(.caption) }
                 if !status.isEmpty { Text(status).font(.caption) }
                 ForEach(chats) { chat in
-                    NavigationLink { Conversation(chat: chat, settings: store.settings) } label: { Label(chat.title, systemImage: "bubble.left.fill") }
+                    NavigationLink { Conversation(chat: chat, settings: store.settings) } label: { HStack(spacing: 8) {
+                            Avatar(chat: chat)
+                            Text(chat.title).font(.headline).lineLimit(2)
+                        } }
                 }
             }.navigationTitle("MAX").task(id: store.settings.address + "|" + store.settings.key) {
                 chats = []
@@ -158,7 +162,19 @@ struct Conversation: View {
             if busy { ProgressView() }
             if !status.isEmpty { Text(status).font(.caption) }
             ForEach(messages) { m in
-                VStack(alignment: .leading) { Text(m.sender).font(.caption2).foregroundStyle(.secondary); Text(m.text) }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(m.sender).font(.caption2).foregroundStyle(.cyan)
+                    if !m.text.isEmpty { Text(m.text) }
+                    if let photos = m.photos {
+                        ForEach(photos.indices, id: \.self) { index in
+                            NavigationLink {
+                                PhotoView(source: photos[index])
+                            } label: {
+                                PhotoPreview(source: photos[index])
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
             }
             TextField("Ответ", text: $draft).disabled(busy).onChange(of: draft) { _, _ in operation = UUID().uuidString }
             Button("Отправить") { confirm = true }.disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -180,5 +196,130 @@ struct Conversation: View {
             guard ack.ok else { throw Failure("Нет подтверждения") }
             draft = ""; operation = UUID().uuidString; busy = false; await load()
         } catch { status = error.localizedDescription + " · проверь чат перед повтором"; busy = false }
+    }
+}
+
+
+// Media requests use a separate session without bridge headers or persistent cookies.
+enum Pictures {
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForResource = 25
+        config.httpMaximumConnectionsPerHost = 3
+        return URLSession(configuration: config)
+    }()
+    static let cache: NSCache<NSString, CGImage> = {
+        let memory = NSCache<NSString, CGImage>()
+        memory.totalCostLimit = 5 * 1024 * 1024
+        return memory
+    }()
+
+    static func image(_ source: String, pixels: Int) async throws -> CGImage {
+        guard let url = URL(string: source), url.scheme == "https", url.host != nil,
+              url.user == nil, url.password == nil else { throw Failure("Адрес фото недоступен") }
+        let key = "\(pixels):\(source)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        let (file, response) = try await session.download(from: url)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.url?.scheme == "https",
+              let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size <= 24 * 1024 * 1024,
+              let data = CGImageSourceCreateWithURL(file as CFURL, nil) else {
+            throw Failure("Фото недоступно")
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: pixels,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(data, 0, options as CFDictionary) else {
+            throw Failure("Не удалось открыть фото")
+        }
+        cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
+        return image
+    }
+}
+
+struct Avatar: View {
+    let chat: Chat
+    @State private var bitmap: CGImage?
+    var body: some View {
+        ZStack {
+            Circle().fill(Color.blue.gradient)
+            if let bitmap {
+                Image(decorative: bitmap, scale: 1).resizable().scaledToFill()
+            } else {
+                Text(String(chat.title.prefix(1)).uppercased()).font(.headline).foregroundStyle(.white)
+            }
+        }
+        .frame(width: 34, height: 34).clipShape(Circle()).accessibilityHidden(true)
+        .task(id: chat.avatar) {
+            bitmap = nil
+            if let source = chat.avatar {
+                let image = try? await Pictures.image(source, pixels: 84)
+                if !Task.isCancelled { bitmap = image }
+            }
+        }
+    }
+}
+
+struct PhotoPreview: View {
+    let source: String
+    @State private var bitmap: CGImage?
+    @State private var failed = false
+    var body: some View {
+        ZStack {
+            if let bitmap {
+                Image(decorative: bitmap, scale: 1).resizable().scaledToFit()
+            } else if failed {
+                Label("Открыть фото", systemImage: "photo").font(.caption)
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 132)
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .accessibilityLabel("Открыть фотографию")
+        .task(id: source) {
+            bitmap = nil
+            failed = false
+            let image = try? await Pictures.image(source, pixels: 320)
+            if !Task.isCancelled { bitmap = image; failed = image == nil }
+        }
+    }
+}
+
+struct PhotoView: View {
+    let source: String
+    @State private var bitmap: CGImage?
+    @State private var retry = 0
+    @State private var failed = false
+    @State private var zoom = false
+    var body: some View {
+        GeometryReader { area in
+            if let bitmap {
+                ScrollView([.horizontal, .vertical]) {
+                    Image(decorative: bitmap, scale: 1).resizable().scaledToFit()
+                        .frame(width: area.size.width * (zoom ? 2 : 1),
+                               height: area.size.height * (zoom ? 2 : 1))
+                        .onTapGesture { zoom.toggle() }
+                        .accessibilityLabel("Фото. Нажми для увеличения")
+                }
+            } else if failed {
+                Button("Загрузить ещё раз") { retry += 1 }
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .navigationTitle("Фото")
+        .task(id: retry) {
+            failed = false
+            let image = try? await Pictures.image(source, pixels: 880)
+            if !Task.isCancelled { bitmap = image; failed = image == nil }
+        }
     }
 }

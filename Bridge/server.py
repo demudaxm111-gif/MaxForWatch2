@@ -6,6 +6,7 @@ import re
 import sqlite3
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 from aiohttp import web
 from pymax import Client, ConsolePasswordProvider
 
@@ -32,27 +33,98 @@ def make_app(client, ready, key, db, allow_send=False):
     db.execute("CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, chat INTEGER, text TEXT, done INTEGER)")
     db.commit()
 
+    def media_url(*values):
+        for value in values:
+            if not isinstance(value, str) or not value.strip():
+                continue
+            try:
+                url = urlsplit(value.strip())
+                if url.scheme == "https" and url.hostname and not url.username and not url.password:
+                    return value.strip()
+            except ValueError:
+                continue
+        return None
+
+    def display_name(user):
+        for name in getattr(user, "names", []) or []:
+            full = (name.name or "").strip()
+            parts = " ".join(part.strip() for part in (name.first_name, name.last_name)
+                             if part and part.strip())
+            if full or parts:
+                return full or parts
+        return ""
+
+    def avatar(user):
+        return media_url(getattr(user, "base_url", None), getattr(user, "base_raw_url", None))
+
+    async def profiles(ids):
+        wanted = {uid for uid in ids if uid is not None}
+        users = {u.id: u for u in client.contacts or [] if u and u.id in wanted}
+        missing = [uid for uid in wanted if not display_name(users.get(uid)) or not avatar(users.get(uid))]
+        if missing:
+            try:
+                async def collect():
+                    for start in range(0, len(missing), 50):
+                        found = await client.get_users(missing[start:start + 50])
+                        for user in found:
+                            if user is not None and (display_name(user) or user.id not in users):
+                                users[user.id] = user
+                await asyncio.wait_for(collect(), timeout=6)
+            except Exception:
+                # A profile lookup must not hide otherwise readable messages.
+                pass
+        return users
+
+    def peer(chat, me):
+        if chat.type != "DIALOG":
+            return None
+        for uid in chat.participants:
+            if uid != me:
+                return uid
+        sender = getattr(chat.last_message, "sender", None)
+        if sender and sender != me:
+            return sender
+        if me is not None and chat.id > 0 and chat.id != me:
+            return chat.id ^ me
+        return None
+
     async def chats(request):
-        rows = await client.fetch_chats()
+        rows = sorted(await client.fetch_chats(), key=lambda c: c.last_event_time or 0, reverse=True)[:100]
         me = getattr(getattr(client.me, "contact", None), "id", None)
-        contacts = {getattr(c, "id", None): c for c in (client.contacts or []) if c is not None}
-        def title(c):
-            if c.title:
-                return c.title
-            for uid in (c.participants or {}):
-                if uid == me: continue
-                contact = contacts.get(uid)
-                for name in getattr(contact, "names", []) or []:
-                    result = " ".join(str(x) for x in (getattr(name,"first_name",None),getattr(name,"last_name",None)) if x)
-                    if result: return result
-            return "Диалог " + str(c.id)
-        return web.json_response([{"id": str(c.id), "title": title(c)} for c in sorted(rows, key=lambda x: x.last_event_time or 0, reverse=True)[:100]])
+        users = await profiles(peer(c, me) for c in rows)
+        result = []
+        for chat in rows:
+            uid = peer(chat, me)
+            user = users.get(uid)
+            title = (chat.title or "").strip() or display_name(user)
+            if not title:
+                if chat.type == "DIALOG" and set(chat.participants) == {me} and uid is None:
+                    title = "Избранное"
+                else:
+                    kind = {"CHANNEL": "Канал", "CHAT": "Группа"}.get(chat.type, "Диалог")
+                    title = f"{kind} · {str(chat.id)[-5:]}"
+            icon = media_url(chat.base_icon_url, chat.base_raw_icon_url) or avatar(user)
+            result.append({"id": str(chat.id), "title": title, "avatar": icon})
+        return web.json_response(result, headers={"Cache-Control": "no-store"})
 
     async def messages(request):
         cid = int(request.match_info["chat"])
         rows = await client.fetch_history(chat_id=cid, backward=30)
-        me = getattr(getattr(client.me,"contact",None),"id",None)
-        return web.json_response([{"id":str(m.id),"sender":"Я" if m.sender == me else ("Участник " + str(m.sender or "")), "text":m.text or "[Вложение]"} for m in sorted(rows, key=lambda m: m.time or 0)])
+        me = getattr(getattr(client.me, "contact", None), "id", None)
+        users = await profiles(m.sender for m in rows if m.sender != me)
+        result = []
+        for message in sorted(rows, key=lambda m: m.time or 0):
+            sender = "Я" if me is not None and message.sender == me else display_name(users.get(message.sender))
+            photos = []
+            for item in message.attaches or []:
+                if getattr(item, "type", None) == "PHOTO":
+                    url = media_url(getattr(item, "base_url", None))
+                    if url:
+                        photos.append(url)
+            text = message.text or ("" if photos else "[Вложение]")
+            result.append({"id": str(message.id), "sender": sender or "Участник",
+                           "text": text, "photos": photos})
+        return web.json_response(result, headers={"Cache-Control": "no-store"})
 
     async def send(request):
         if not allow_send:
