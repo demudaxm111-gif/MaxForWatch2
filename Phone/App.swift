@@ -1,4 +1,4 @@
 import SwiftUI
-@main struct Companion: App {
-    var body: some Scene { WindowGroup { VStack { Text("MAX Watch").font(.title); Text("Откройте приложение на Apple Watch. Это тест подключения, без авторизации.").padding() } } }
+@main struct InstallerApp: App {
+    var body: some Scene { WindowGroup { Text("MAX Watch\nОткрой приложение на Apple Watch.").multilineTextAlignment(.center).padding() } }
 }

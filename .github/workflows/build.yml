@@ -1,19 +1,43 @@
-name: Build MAX Watch probe
-on: [push, workflow_dispatch]
+name: MAX Watch 0.3
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen
-      - run: xcodegen generate
-      - run: xcodebuild -project MaxForWatch2.xcodeproj -scheme MaxForWatch2 -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
-      - run: |
-          mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/MaxForWatch2.app Payload/
-          test -d Payload/MaxForWatch2.app/Watch/MaxWatch.app
-          zip -qr MaxForWatch2.ipa Payload
+      - run: python3 -m py_compile Bridge/server.py
+      - name: Build unsigned Watch IPA
+        run: |
+          set -euo pipefail
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+          xcodebuild -project MaxForWatch2.xcodeproj -scheme MaxForWatch2 -destination 'generic/platform=iOS' -configuration Release -derivedDataPath out CODE_SIGNING_ALLOWED=NO build
+          mkdir -p Payload
+          ditto out/Build/Products/Release-iphoneos/MaxForWatch2.app Payload/MaxForWatch2.app
+          test -x Payload/MaxForWatch2.app/Watch/MaxWatch.app/MaxWatch
+          zip -qry MAX-Watch-0.3.ipa Payload
+          unzip -tq MAX-Watch-0.3.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: MAX-Watch-Probe
-          path: MaxForWatch2.ipa
+          name: MAX-Watch-0.3
+          path: MAX-Watch-0.3.ipa
+          if-no-files-found: error
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: MAX-Watch-0.3
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create v0.3-watch MAX-Watch-0.3.ipa --target "$GITHUB_SHA" --title "MAX Watch 0.3 (experimental)" --notes "Unsigned independent watch client. Requires a private HTTPS bridge and personal MAX login. See README. Not tested on real watches."
