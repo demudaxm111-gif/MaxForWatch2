@@ -1,4 +1,4 @@
-name: MAX Watch 0.5
+name: MAX Watch 0.6
 on:
   push:
     branches: [main]
@@ -10,22 +10,25 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m py_compile Bridge/server.py
+      - run: python3 -m py_compile Bridge/server.py Bridge/pictures.py
       - name: Build unsigned Watch IPA
         run: |
           set -euo pipefail
           command -v xcodegen || brew install xcodegen
+          bash generate-icons.sh
           xcodegen generate
           xcodebuild -project MaxForWatch2.xcodeproj -scheme MaxForWatch2 -destination 'generic/platform=iOS' -configuration Release -derivedDataPath out CODE_SIGNING_ALLOWED=NO build
           mkdir -p Payload
           ditto out/Build/Products/Release-iphoneos/MaxForWatch2.app Payload/MaxForWatch2.app
           test -x Payload/MaxForWatch2.app/Watch/MaxWatch.app/MaxWatch
-          zip -qry MAX-Watch-0.5.ipa Payload
-          unzip -tq MAX-Watch-0.5.ipa
+          test -s Payload/MaxForWatch2.app/Assets.car
+          test -s Payload/MaxForWatch2.app/Watch/MaxWatch.app/Assets.car
+          zip -qry MAX-Watch-0.6.ipa Payload
+          unzip -tq MAX-Watch-0.6.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: MAX-Watch-0.5
-          path: MAX-Watch-0.5.ipa
+          name: MAX-Watch-0.6
+          path: MAX-Watch-0.6.ipa
           if-no-files-found: error
   release:
     needs: build
@@ -35,13 +38,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: MAX-Watch-0.5
+          name: MAX-Watch-0.6
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view v0.5-watch >/dev/null 2>&1; then
-            gh release upload v0.5-watch MAX-Watch-0.5.ipa --clobber
+          if gh release view v0.6-watch >/dev/null 2>&1; then
+            gh release upload v0.6-watch MAX-Watch-0.6.ipa --clobber
           else
-            gh release create v0.5-watch MAX-Watch-0.5.ipa --target "$GITHUB_SHA" --title "MAX Watch 0.5 (experimental)" --notes "Chat titles, sender names, avatars and photo viewing. Requires the 0.5 Windows bridge. Unsigned IPA for watchOS 10 and iOS 17."
+            gh release create v0.6-watch MAX-Watch-0.6.ipa --target "$GITHUB_SHA" --title "MAX Watch 0.6 (experimental)" --notes "Иконка для iPhone и Apple Watch. Просмотр фото, пересланных изображений и снимков из файлов. Обновите сервер на ПК до 0.6. Для установки подпишите IPA через WatchBridge."
           fi

@@ -9,9 +9,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from aiohttp import web
 from pymax import Client, ConsolePasswordProvider
+from pictures import PictureStore, walk_photos, kind, field
 
 def make_app(client, ready, key, db, allow_send=False):
     lock = asyncio.Lock()
+    pictures = PictureStore()
 
     @web.middleware
     async def guard(request, handler):
@@ -20,6 +22,8 @@ def make_app(client, ready, key, db, allow_send=False):
         if not ready.is_set():
             return web.json_response({"error": "MAX not ready"}, status=503)
         try:
+            if request.match_info.route.name == "picture":
+                return await asyncio.wait_for(handler(request), timeout=24)
             async with lock:
                 return await asyncio.wait_for(handler(request), timeout=25)
         except web.HTTPException:
@@ -113,17 +117,38 @@ def make_app(client, ready, key, db, allow_send=False):
         me = getattr(getattr(client.me, "contact", None), "id", None)
         users = await profiles(m.sender for m in rows if m.sender != me)
         result = []
+        pending = []
         for message in sorted(rows, key=lambda m: m.time or 0):
             sender = "Я" if me is not None and message.sender == me else display_name(users.get(message.sender))
-            photos = []
-            for item in message.attaches or []:
-                if getattr(item, "type", None) == "PHOTO":
-                    url = media_url(getattr(item, "base_url", None))
-                    if url:
-                        photos.append(url)
-            text = message.text or ("" if photos else "[Вложение]")
-            result.append({"id": str(message.id), "sender": sender or "Участник",
-                           "text": text, "photos": photos})
+            text = message.text
+            if not text and kind(message.link) == "FORWARD":
+                text = field(message.link.message, "text") or ""
+            row = {"id": str(message.id), "sender": sender or "Участник", "text": text,
+                   "photos": [], "pictures": [], "bridge": 6}
+            result.append(row)
+            for original, item in walk_photos(message):
+                task = asyncio.create_task(pictures.resolve(client, cid, original, item))
+                pending.append((row, task))
+        if pending:
+            tasks = [task for _, task in pending]
+            try:
+                await asyncio.wait(tasks, timeout=7)
+            finally:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+            for row, task in pending:
+                if task.cancelled() or task.exception():
+                    continue
+                photo = task.result()
+                if photo and photo not in row["pictures"]:
+                    row["pictures"].append(photo)
+                    if photo["source"]:
+                        row["photos"].append(photo["source"])
+        for row in result:
+            if not row["text"] and not row["pictures"]:
+                row["text"] = "Фото недоступно" if any(r is row for r, _ in pending) else "[Вложение]"
         return web.json_response(result, headers={"Cache-Control": "no-store"})
 
     async def send(request):
@@ -151,6 +176,7 @@ def make_app(client, ready, key, db, allow_send=False):
         db.execute("UPDATE operations SET done=1 WHERE id=?",(op,)); db.commit()
         return web.json_response({"ok":True})
 
+    app.router.add_get("/media/{key:[a-f0-9]{32}}/{size:thumb|full}", pictures.serve, name="picture")
     app.router.add_get("/chats", chats)
     app.router.add_get(r"/chats/{chat:-?\d{1,20}}/messages", messages)
     app.router.add_post(r"/chats/{chat:-?\d{1,20}}/messages", send)
@@ -168,7 +194,7 @@ async def main():
     @client.on_start()
     async def started(client):
         ready.set()
-        print("MAX connected. Bridge at 127.0.0.1:8765.", flush=True)
+        print("MAX Watch 0.6 connected. Bridge at 127.0.0.1:8765.", flush=True)
     @client.on_disconnect()
     async def disconnected(exc, reconnect, delay):
         ready.clear()

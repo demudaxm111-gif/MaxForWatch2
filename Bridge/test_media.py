@@ -1,4 +1,8 @@
 import asyncio
+import io
+import base64
+from PIL import Image
+from unittest.mock import patch, AsyncMock
 import sqlite3
 import unittest
 from types import SimpleNamespace
@@ -35,6 +39,48 @@ class Sample:
 
 
 class MediaTests(unittest.IsolatedAsyncioTestCase):
+    async def test_watch_images(self):
+        image = io.BytesIO()
+        Image.new("RGB", (1100, 550), "blue").save(image, format="PNG")
+        raw = image.getvalue()
+        photo = {"_type": "PHOTO", "photoId": 2, "height": 550, "width": 1100,
+                 "photoToken": "sample", "baseUrl": "//i.oneme.ru/i?r=example"}
+        attachment = {"_type":"FILE", "fileId":15, "name":"pic.JPG", "size":5000, "token":"test"}
+        forwarded = {"type":"FORWARD", "chatId": -80,
+                     "message": {"type":"USER","id":10,"time":1,"attaches":[photo]}}
+        sample=Sample()
+        sample.fetch_history = AsyncMock(return_value=[
+            Message(id=1,time=1,type="USER",sender=11,attaches=[photo]),
+            Message(id=2,time=2,type="USER",sender=11,link=forwarded),
+            Message(id=3,time=3,type="USER",sender=11,attaches=[attachment]),
+            Message(id=4,time=4,type="USER",sender=11,attaches=[dict(photo,baseUrl="",
+                    previewData=base64.b64encode(raw).decode())]),
+            Message(id=5,time=5,type="USER",sender=11,attaches=[dict(attachment,name="doc.pdf")]),
+        ])
+        sample.get_file_by_id = AsyncMock(return_value=SimpleNamespace(unsafe=False,url="https://i.oneme.ru/1"))
+        ready = asyncio.Event()
+        ready.set()
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        headers = {"Authorization":"Bearer test"}
+        async with TestClient(TestServer(make_app(sample, ready, "test", db))) as client:
+            response = await client.get("/chats/-50/messages",headers=headers)
+            rows = await response.json()
+            self.assertEqual([len(r["pictures"]) for r in rows],[1,1,1,1,0])
+            sample.get_file_by_id.assert_awaited_once_with(-50,3,15)
+            with patch("pictures.download", new=AsyncMock(return_value=raw)) as download:
+                for row in rows[:4]:
+                    self.assertEqual(row["text"],"")
+                    path = "/media/"+row["pictures"][0]["key"]
+                    self.assertEqual((await client.get(path+"/thumb")).status,401)
+                    for size, width in [("thumb",320),("full",880)]:
+                        response = await client.get(path+"/"+size,headers=headers)
+                        self.assertEqual(response.status,200)
+                        self.assertEqual(response.content_type,"image/jpeg")
+                        with Image.open(io.BytesIO(await response.read())) as im:
+                            self.assertEqual(im.size,(width,width//2))
+                self.assertEqual(download.await_count,3)
+
     async def test_bridge(self):
         ready=asyncio.Event()
         ready.set()

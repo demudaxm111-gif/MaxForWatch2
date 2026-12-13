@@ -5,7 +5,21 @@ import ImageIO
 import WatchConnectivity
 
 struct Chat: Decodable, Identifiable { let id: String; let title: String; let avatar: String? }
-struct Message: Decodable, Identifiable { let id: String; let sender: String; let text: String; let photos: [String]? }
+struct ChatPhoto: Decodable, Hashable {
+    let source: String?
+    let key: String?
+}
+struct Message: Decodable, Identifiable {
+    let id: String
+    let sender: String
+    let text: String
+    let photos: [String]?
+    let pictures: [ChatPhoto]?
+    let bridge: Int?
+    var images: [ChatPhoto] {
+        pictures ?? (photos ?? []).map { ChatPhoto(source: $0, key: nil) }
+    }
+}
 struct Ack: Decodable { let ok: Bool }
 struct Outgoing: Encodable { let text: String; let operation_id: String }
 struct Failure: LocalizedError { let errorDescription: String?; init(_ s: String) { errorDescription = s } }
@@ -17,6 +31,10 @@ struct API {
     let settings: Settings
     static let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
     func request<T: Decodable>(_ path: String, body: Data? = nil) async throws -> T {
+        let data = try await bytes(path, body: body)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+    func bytes(_ path: String, body: Data? = nil) async throws -> Data {
         guard var url = URLComponents(string: settings.address.trimmingCharacters(in: .whitespacesAndNewlines)),
               url.scheme == "https", url.host != nil, url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
               url.path.isEmpty || url.path == "/", !settings.key.isEmpty else { throw Failure("Укажи HTTPS и ключ своего сервера") }
@@ -36,7 +54,7 @@ struct API {
             default: throw Failure("HTTP \(http.statusCode)")
             }
         }
-        return try JSONDecoder().decode(T.self, from: data)
+        return data
     }
 }
 @MainActor final class Store: ObservableObject {
@@ -165,12 +183,13 @@ struct Conversation: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(m.sender).font(.caption2).foregroundStyle(.cyan)
                     if !m.text.isEmpty { Text(m.text) }
-                    if let photos = m.photos {
+                    let photos = m.images
+                    if !photos.isEmpty {
                         ForEach(photos.indices, id: \.self) { index in
                             NavigationLink {
-                                PhotoView(source: photos[index])
+                                PhotoView(photo: photos[index], settings: settings)
                             } label: {
-                                PhotoPreview(source: photos[index])
+                                PhotoPreview(photo: photos[index], settings: settings)
                             }.buttonStyle(.plain)
                         }
                     }
@@ -185,7 +204,11 @@ struct Conversation: View {
     }
     @MainActor private func load() async {
         guard !busy else { return }; busy = true; defer { busy = false }
-        do { messages = try await API(settings: settings).request("/chats/\(chat.id)/messages"); status = messages.isEmpty ? "Нет сообщений" : "" }
+        do { messages = try await API(settings: settings).request("/chats/\(chat.id)/messages"); status = messages.isEmpty ? "Нет сообщений" : ""
+            if let first = messages.first, (first.bridge ?? 0) < 6 {
+                status = "Для фото запусти сервер 0.6 на ПК"
+            }
+        }
         catch { status = error.localizedDescription }
     }
     @MainActor private func send() async {
@@ -200,7 +223,7 @@ struct Conversation: View {
 }
 
 
-// Media requests use a separate session without bridge headers or persistent cookies.
+// Requests to a CDN never use bridge headers or persistent cookies.
 enum Pictures {
     static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -214,6 +237,26 @@ enum Pictures {
         memory.totalCostLimit = 5 * 1024 * 1024
         return memory
     }()
+
+    static func image(_ photo: ChatPhoto, settings: Settings, pixels: Int) async throws -> CGImage {
+        if let key = photo.key, key.count == 32, key.allSatisfy({ $0.isHexDigit }) {
+            let size = pixels > 320 ? "full" : "thumb"
+            let cacheKey = "\(size):\(key)" as NSString
+            if let image = cache.object(forKey: cacheKey) { return image }
+            do {
+                let bytes = try await API(settings: settings).bytes("/media/\(key)/\(size)")
+                try Task.checkCancellation()
+                if let data = CGImageSourceCreateWithData(bytes as CFData, nil) {
+                    return try decode(data, pixels: pixels, key: cacheKey)
+                }
+            } catch {
+                try Task.checkCancellation()
+                if photo.source == nil { throw error }
+            }
+        }
+        guard let source = photo.source else { throw Failure("Обнови чат") }
+        return try await image(source, pixels: pixels)
+    }
 
     static func image(_ source: String, pixels: Int) async throws -> CGImage {
         guard let url = URL(string: source), url.scheme == "https", url.host != nil,
@@ -230,6 +273,10 @@ enum Pictures {
               let data = CGImageSourceCreateWithURL(file as CFURL, nil) else {
             throw Failure("Фото недоступно")
         }
+        return try decode(data, pixels: pixels, key: key)
+    }
+
+    private static func decode(_ data: CGImageSource, pixels: Int, key: NSString) throws -> CGImage {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -268,7 +315,8 @@ struct Avatar: View {
 }
 
 struct PhotoPreview: View {
-    let source: String
+    let photo: ChatPhoto
+    let settings: Settings
     @State private var bitmap: CGImage?
     @State private var failed = false
     var body: some View {
@@ -284,17 +332,18 @@ struct PhotoPreview: View {
         .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 132)
         .clipShape(RoundedRectangle(cornerRadius: 9))
         .accessibilityLabel("Открыть фотографию")
-        .task(id: source) {
+        .task(id: photo) {
             bitmap = nil
             failed = false
-            let image = try? await Pictures.image(source, pixels: 320)
+            let image = try? await Pictures.image(photo, settings: settings, pixels: 320)
             if !Task.isCancelled { bitmap = image; failed = image == nil }
         }
     }
 }
 
 struct PhotoView: View {
-    let source: String
+    let photo: ChatPhoto
+    let settings: Settings
     @State private var bitmap: CGImage?
     @State private var retry = 0
     @State private var failed = false
@@ -310,7 +359,10 @@ struct PhotoView: View {
                         .accessibilityLabel("Фото. Нажми для увеличения")
                 }
             } else if failed {
-                Button("Загрузить ещё раз") { retry += 1 }
+                VStack {
+                    Text("Если фото устарело, обнови переписку").font(.caption2)
+                    Button("Загрузить ещё раз") { retry += 1 }
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -318,7 +370,7 @@ struct PhotoView: View {
         .navigationTitle("Фото")
         .task(id: retry) {
             failed = false
-            let image = try? await Pictures.image(source, pixels: 880)
+            let image = try? await Pictures.image(photo, settings: settings, pixels: 880)
             if !Task.isCancelled { bitmap = image; failed = image == nil }
         }
     }
