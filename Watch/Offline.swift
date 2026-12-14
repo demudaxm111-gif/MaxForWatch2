@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import ImageIO
+import CoreGraphics
 
 // Files are local to the watch. No credentials in file names or JSON.
 struct Offline {
