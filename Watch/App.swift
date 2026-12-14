@@ -4,12 +4,12 @@ import Security
 import ImageIO
 import WatchConnectivity
 
-struct Chat: Decodable, Identifiable { let id: String; let title: String; let avatar: String? }
-struct ChatPhoto: Decodable, Hashable {
+struct Chat: Codable, Identifiable { let id: String; let title: String; let avatar: String? }
+struct ChatPhoto: Codable, Hashable {
     let source: String?
     let key: String?
 }
-struct Message: Decodable, Identifiable {
+struct Message: Codable, Identifiable {
     let id: String
     let sender: String
     let text: String
@@ -25,7 +25,7 @@ struct Message: Decodable, Identifiable {
 struct Ack: Decodable { let ok: Bool }
 struct Outgoing: Encodable { let text: String; let operation_id: String }
 struct Failure: LocalizedError { let errorDescription: String?; init(_ s: String) { errorDescription = s } }
-struct Settings: Codable { var address = ""; var key = "" }
+struct Settings: Codable, Equatable { var address = ""; var key = "" }
 final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
@@ -83,6 +83,7 @@ struct API {
             code = SecItemAdd(q as CFDictionary, nil)
         }
         guard code == errSecSuccess else { status = "Не удалось сохранить ключ"; return false }
+        if settings != value && !settings.key.isEmpty { try? Offline(settings).clear() }
         settings = value; status = "Сохранено"
         return true
     }
@@ -127,7 +128,7 @@ final class WatchPairing: NSObject, ObservableObject, WCSessionDelegate {
             default: ChatsView(store:store)
             }
             #else
-            ChatsView(store:store).onAppear { pairing.start(store:store) }
+            ChatsView(store:store).id(store.settings.address+"|"+store.settings.key).onAppear { pairing.start(store:store) }
             #endif
         }
     }
@@ -226,6 +227,7 @@ struct WallpaperPicker:View {
 struct ChatsView: View {
     @ObservedObject var store: Store
     @State private var chats: [Chat] = []
+    @State private var version = 0
     @State private var busy = false
     @State private var status = ""
     @AppStorage("wallpaper") private var chosen = Paper.night.rawValue
@@ -233,12 +235,12 @@ struct ChatsView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing:5) {
-                    if busy { ProgressView() }
+                    if busy && chats.isEmpty { ProgressView() }
                     if !status.isEmpty { Text(status).font(.caption) }
                     ForEach(chats) { chat in
                         NavigationLink { Conversation(chat:chat,settings:store.settings) } label: {
                             HStack(spacing:8) {
-                                Avatar(chat:chat)
+                                Avatar(chat:chat,settings:store.settings)
                                 Text(chat.title).font(.system(.headline,design:.rounded)).lineLimit(2)
                                 Spacer(minLength:0)
                                 Image(systemName:"chevron.right").font(.caption2).foregroundStyle(.secondary)
@@ -251,8 +253,19 @@ struct ChatsView: View {
                     NavigationLink { Setup(store:store) } label: {Label("Подключение",systemImage:"link")}
                 }.padding(.horizontal,2).padding(.bottom,8)
             }.background(Wallpaper(paper:Paper(rawValue:chosen) ?? .night).ignoresSafeArea())
+            .task(id:version) {
+                guard version > 0 else {return}
+                let disk = Offline(store.settings)
+                for chat in chats {
+                    if Task.isCancelled {return}
+                    guard let source = chat.avatar, disk.avatar(chat.id) == nil else {continue}
+                    if let image = try? await Pictures.image(source,pixels:84), !Task.isCancelled {
+                        try? disk.saveAvatar(image,chat.id)
+                    }
+                }
+            }
             .navigationTitle("MAX").task(id:store.settings.address+"|"+store.settings.key) {
-                chats = []
+                if !store.settings.key.isEmpty { chats = Offline(store.settings).chats() }
                 #if targetEnvironment(simulator)
                 if ProcessInfo.processInfo.environment["SAMPLE"] == "0" {
                     chats = ["Саша","Друзья","Лера","Избранное","Миша"].map { Chat(id:$0,title:$0,avatar:nil) }
@@ -265,8 +278,17 @@ struct ChatsView: View {
     }
     @MainActor private func load() async {
         guard !busy else {return}; busy = true; defer { busy = false }
-        do { chats = try await API(settings:store.settings).request("/chats"); status = chats.isEmpty ? "Нет чатов" : "" }
-        catch { status = error.localizedDescription }
+        let current = store.settings
+        do {
+            let rows:[Chat] = try await API(settings:current).request("/chats")
+            guard !Task.isCancelled, store.settings == current else { return }
+            chats = rows
+            status = rows.isEmpty ? "Нет чатов" : ""
+            do { try Offline(current).saveChats(rows); version += 1 }
+            catch { status = "Не удалось сохранить список на часах" }
+        } catch {
+            if !Task.isCancelled { status = chats.isEmpty ? error.localizedDescription : "Сохранённые чаты · нет связи с MAX" }
+        }
     }
 }
 struct Setup: View {
@@ -318,6 +340,13 @@ struct Conversation: View {
     @State private var more = false
     @State private var historyError = ""
     @State private var jump = 0
+    @State private var saved = false
+    private var offline:Offline { Offline(settings) }
+    @MainActor private func persist() {
+        guard !settings.key.isEmpty else {return}
+        do { try offline.saveMessages(messages,chat.id) }
+        catch { status = "Не удалось сохранить переписку на часах" }
+    }
     @AppStorage("wallpaper") private var chosen = Paper.night.rawValue
     var paper:Paper { Paper(rawValue:chosen) ?? .night }
     var body: some View {
@@ -332,6 +361,12 @@ struct Conversation: View {
                         Bubble(m:m,settings:settings,paper:paper).id(m.id)
                     }
                     if busy && messages.isEmpty { ProgressView() }
+                    if saved {
+                        Button { Task { await load() } } label: {
+                            Label(busy ? "Обновление…" : (messages.isEmpty ? "Повторить" : "Сохранено · обновить"),systemImage:busy ? "clock" : "arrow.clockwise")
+                                .font(.caption2)
+                        }.disabled(busy).buttonStyle(.plain)
+                    }
                     if !status.isEmpty {Text(status).font(.footnote).foregroundStyle(.secondary)}
                     Button { composing = true } label: {
                         Label(draft.isEmpty ? "Ответить" : "Черновик",systemImage:"arrowshape.turn.up.left.fill")
@@ -350,7 +385,14 @@ struct Conversation: View {
         .background(Wallpaper(paper:paper).ignoresSafeArea())
         .navigationTitle(chat.title)
         .navigationBarTitleDisplayMode(.inline)
-        .task { if messages.isEmpty { await load() } }
+        .task {
+            if messages.isEmpty && !settings.key.isEmpty {
+                messages = offline.messages(chat.id)
+                saved = !messages.isEmpty
+                if saved { jump += 1 }
+            }
+            if saved || messages.isEmpty { await load() }
+        }
         .sheet(isPresented:$composing) {
             NavigationStack {
                 ScrollView {
@@ -391,11 +433,20 @@ struct Conversation: View {
             #else
             rows = try await API(settings:settings).request("/chats/\(chat.id)/messages")
             #endif
-            messages = rows
-            more = rows.count >= 30 && rows.first?.stamp != nil
+            try Task.checkCancellation()
+            let shouldJump = messages.isEmpty || !saved
+            messages = Offline.refreshed(messages,rows)
+            saved = false
+            more = rows.count >= 30 && messages.first?.stamp != nil
             status = rows.isEmpty ? "Нет сообщений" : ""
-            jump += 1
-        } catch { if !Task.isCancelled { status = error.localizedDescription } }
+            persist()
+            if shouldJump { jump += 1 }
+        } catch {
+            if !Task.isCancelled {
+                saved = true
+                status = messages.isEmpty ? "На часах нет истории. " + error.localizedDescription : "Нет связи с MAX"
+            }
+        }
     }
     @MainActor private func older(_ reader:ScrollViewProxy) async {
         guard !busy,let first = messages.first,let stamp = first.stamp else {return}
@@ -406,7 +457,9 @@ struct Conversation: View {
             let earlier = rows.filter { ids.insert($0.id).inserted }
             more = rows.count >= 30 && !earlier.isEmpty && (earlier.first?.stamp ?? stamp) < stamp
             if !earlier.isEmpty {
+                try Task.checkCancellation()
                 messages.insert(contentsOf:earlier,at:0)
+                persist()
                 DispatchQueue.main.async { reader.scrollTo(first.id,anchor:.top) }
             }
         } catch { historyError = "Не загрузилось. Попробуй ещё раз." }
@@ -491,6 +544,7 @@ enum Pictures {
 
 struct Avatar: View {
     let chat: Chat
+    let settings: Settings
     @State private var bitmap: CGImage?
     var body: some View {
         ZStack {
@@ -503,10 +557,12 @@ struct Avatar: View {
         }
         .frame(width: 34, height: 34).clipShape(Circle()).accessibilityHidden(true)
         .task(id: chat.avatar) {
-            bitmap = nil
-            if let source = chat.avatar {
-                let image = try? await Pictures.image(source, pixels: 84)
-                if !Task.isCancelled { bitmap = image }
+            let disk = Offline(settings)
+            guard let source = chat.avatar else {bitmap = nil;return}
+            bitmap = disk.avatar(chat.id)
+            if let image = try? await Pictures.image(source,pixels:84), !Task.isCancelled {
+                bitmap = image
+                try? disk.saveAvatar(image,chat.id)
             }
         }
     }

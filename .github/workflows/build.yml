@@ -1,7 +1,7 @@
-name: MAX Watch 0.8
+name: MAX Watch 0.9
 on:
   push:
-    branches: [max-watch-08]
+    branches: [max-watch-09]
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,14 +23,22 @@ jobs:
           test -x Payload/MaxForWatch2.app/Watch/MaxWatch.app/MaxWatch
           test -s Payload/MaxForWatch2.app/Assets.car
           test -s Payload/MaxForWatch2.app/Watch/MaxWatch.app/Assets.car
-          zip -qry MAX-Watch-0.8.ipa Payload
-          unzip -tq MAX-Watch-0.8.ipa
+          zip -qry MAX-Watch-0.9.ipa Payload
+          unzip -tq MAX-Watch-0.9.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: MAX-Watch-0.8
-          path: MAX-Watch-0.8.ipa
+          name: MAX-Watch-0.9
+          path: MAX-Watch-0.9.ipa
           if-no-files-found: error
 
+      - name: Offline storage checks
+        run: |
+          echo 'import Foundation' > /tmp/check.swift
+          sed -n '/^struct Chat: /,/^struct Settings: /p' Watch/App.swift >> /tmp/check.swift
+          cat Watch/Offline.swift >> /tmp/check.swift
+          echo >> /tmp/check.swift
+          cat test-offline.swift >> /tmp/check.swift
+          swift /tmp/check.swift
       - name: Watch simulator
         run: |
           set -eo pipefail

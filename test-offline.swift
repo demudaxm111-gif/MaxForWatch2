@@ -1,0 +1,21 @@
+let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer {try? FileManager.default.removeItem(at:root)}
+let settings = Settings(address:"https://example.invalid",key:"test")
+let disk = Offline(settings,root:root)
+let reopened = Offline(settings,root:root)
+let chat = Chat(id:"../1",title:"Саша",avatar:"https://example.invalid/a")
+try disk.saveChats([chat])
+let rows = (1...320).map { Message(id:String($0),sender:"Саша",text:"Привет",photos:nil,pictures:nil,bridge:6,stamp:Int64($0),mine:false) }
+try disk.saveMessages(rows,chat.id)
+let old = reopened.messages(chat.id)
+precondition(reopened.chats().first?.title == "Саша" && old.count == 300 && old.first?.id == "21")
+precondition(Offline(Settings(address:settings.address,key:"another"),root:root).chats().isEmpty)
+precondition(Offline.refreshed(old,Array(rows.suffix(30))).count == 300)
+precondition(Offline.refreshed(old,[]).isEmpty)
+let context = CGContext(data:nil,width:84,height:84,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+try disk.saveAvatar(context.makeImage()!,chat.id)
+precondition(reopened.avatar(chat.id)?.width == 84)
+try disk.saveChats([])
+precondition(reopened.avatar(chat.id) == nil && reopened.messages(chat.id).isEmpty)
+try disk.clear()
+print("Offline checks passed")
