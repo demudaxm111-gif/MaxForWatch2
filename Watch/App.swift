@@ -159,28 +159,46 @@ enum Paper: String, CaseIterable {
         }
     }
 }
+struct Stars: Shape {
+    let bright:Bool
+    func path(in rect:CGRect) -> Path {
+        var path = Path()
+        for i in 0..<62 {
+            if (i % 7 == 0) != bright { continue }
+            let h:Int = (i * 71 + 9) % 103
+            let v:Int = (i * (i * 3 + 37) + 7) % 107
+            let x:CGFloat = rect.width * CGFloat(h) / 103
+            let y:CGFloat = rect.height * CGFloat(v) / 107
+            let d:CGFloat = bright ? 2.3 : 1.1
+            path.addEllipse(in:CGRect(x:x,y:y,width:d,height:d))
+        }
+        return path
+    }
+}
+struct Waves: Shape {
+    func path(in rect:CGRect) -> Path {
+        var path = Path()
+        let w = rect.width
+        for i in 0..<12 {
+            let y:CGFloat = CGFloat(i) * rect.height / 10
+            path.move(to:CGPoint(x:0,y:y))
+            let c1 = CGPoint(x:w*0.4,y:y-60)
+            let c2 = CGPoint(x:w*0.6,y:y+30)
+            path.addCurve(to:CGPoint(x:w,y:y-24),control1:c1,control2:c2)
+        }
+        return path
+    }
+}
 struct Wallpaper: View {
     let paper:Paper
     var body: some View {
         ZStack {
-            LinearGradient(colors:[.black,paper.base,.black],startPoint:.topLeading,endPoint:.bottomTrailing)
-            Canvas { ctx, size in
-                if paper == .night {
-                    for i in 0..<62 {
-                        let x = size.width * CGFloat((i*71+9)%103)/103
-                        let y = size.height * CGFloat((i*i*3+i*37+7)%107)/107
-                        let r:CGFloat = i%7 == 0 ? 1.15 : 0.55
-                        ctx.fill(Path(ellipseIn:CGRect(x:x,y:y,width:2*r,height:2*r)),with:.color(.white.opacity(i%7 == 0 ? 0.48 : 0.24)))
-                    }
-                } else if paper != .black {
-                    for i in 0..<12 {
-                        var line = Path()
-                        let y = CGFloat(i)*size.height/10
-                        line.move(to:CGPoint(x:0,y:y))
-                        line.addCurve(to:CGPoint(x:size.width,y:y-24),control1:CGPoint(x:size.width*0.4,y:y-60),control2:CGPoint(x:size.width*0.6,y:y+30))
-                        ctx.stroke(line,with:.color(paper.tint.opacity(0.13)),lineWidth:0.8)
-                    }
-                }
+            LinearGradient(colors:[Color.black,paper.base,Color.black],startPoint:.topLeading,endPoint:.bottomTrailing)
+            if paper == .night {
+                Stars(bright:true).fill(Color.white.opacity(0.48))
+                Stars(bright:false).fill(Color.white.opacity(0.24))
+            } else if paper != .black {
+                Waves().stroke(paper.tint.opacity(0.13),lineWidth:0.8)
             }
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
