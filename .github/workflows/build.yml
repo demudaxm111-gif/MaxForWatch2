@@ -13,6 +13,21 @@ jobs:
       - run: |
           set -eo pipefail
           command -v xcodegen || brew install xcodegen
+          echo 'import Foundation' > /tmp/verify.swift
+          sed -n '/^func hostURN(/,/^}/p' Phone/App.swift >> /tmp/verify.swift
+          sed -n '/^func form(/,/^}/p' Phone/Plan.swift >> /tmp/verify.swift
+          cat >> /tmp/verify.swift <<'SWIFT'
+          let raw = UUID().uuidString.lowercased()
+          let host = hostURN(raw)
+          precondition(host == "urn:uuid:"+raw && hostURN(host) == host)
+          precondition(UUID(uuidString:String(hostURN(nil).dropFirst(9))) != nil)
+          let query = form(["agent_name_hint":"Искра","ext_agent_host_id":host,"scope":"openid profile"])
+          precondition(query.utf8.allSatisfy{$0 < 128})
+          let items = URLComponents(string:"https://auth.openai.com/api/accounts/authorize?"+query)!.queryItems!
+          precondition(items.contains(URLQueryItem(name:"ext_agent_host_id",value:host)))
+          precondition(items.contains(URLQueryItem(name:"agent_name_hint",value:"Искра")))
+          SWIFT
+          swift /tmp/verify.swift
           swift Icon.swift
           bash generate-icons.sh
           xcodegen generate
@@ -20,26 +35,10 @@ jobs:
           mkdir Payload
           ditto out/Build/Products/Release-iphoneos/Iskra.app Payload/Iskra.app
           test -x Payload/Iskra.app/Watch/IskraWatch.app/IskraWatch
-          zip -qry Iskra-1.0.ipa Payload
-          shasum -a 256 Iskra-1.0.ipa
+          zip -qry Iskra-1.1.ipa Payload
+          shasum -a 256 Iskra-1.1.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: Iskra-IPA
-          path: Iskra-1.0.ipa
-      - name: Watch simulator
-        run: |
-          set -eo pipefail
-          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k,ds in json.load(sys.stdin)["devices"].items() if "watchOS" in k for d in ds if "45mm" in d["name"] or "46mm" in d["name"] or "Ultra" in d["name"]))')
-          xcrun simctl boot "$udid"
-          xcodebuild -quiet -project Iskra.xcodeproj -target IskraWatch -sdk watchsimulator -configuration Debug SYMROOT="$PWD/simbuild" CODE_SIGNING_ALLOWED=NO build
-          xcrun simctl bootstatus "$udid" -b
-          xcrun simctl install "$udid" simbuild/Debug-watchsimulator/IskraWatch.app
-          for i in 0 1 2; do
-            SIMCTL_CHILD_SAMPLE=$i xcrun simctl launch --terminate-running-process "$udid" com.demudaxm.iskrawrist.watchkitapp
-            sleep 5
-            xcrun simctl io "$udid" screenshot "screen$i.png"
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Iskra-screens
-          path: screen*.png
+          path: Iskra-1.1.ipa
+

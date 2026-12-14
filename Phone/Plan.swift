@@ -15,7 +15,7 @@ let http = URLSession(configuration:.ephemeral)
 
 func form(_ fields:[String:String]) -> String {
     fields.map { key,value in
-        key + "=" + value.addingPercentEncoding(withAllowedCharacters:.alphanumerics)!
+        key + "=" + value.addingPercentEncoding(withAllowedCharacters:CharacterSet(charactersIn:"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"))!
     }.joined(separator:"&")
 }
 func dataFor(_ request:URLRequest) async throws -> Data {

@@ -4,6 +4,13 @@ import Network
 import CryptoKit
 import SafariServices
 import Security
+func hostURN(_ previous:String?) -> String {
+ let prefix = "urn:uuid:"
+ let raw = previous ?? ""
+ let value = raw.hasPrefix(prefix) ? String(raw.dropFirst(prefix.count)) : raw
+ let id = UUID(uuidString:value) ?? UUID()
+ return prefix + id.uuidString.lowercased()
+}
 struct Browser:UIViewControllerRepresentable {
  let url:URL
  func makeUIViewController(context:Context)->SFSafariViewController { SFSafariViewController(url:url) }
@@ -59,7 +66,7 @@ final class Relay:NSObject,ObservableObject,WCSessionDelegate {
   status = ""
   let rand = { UUID().uuidString.replacingOccurrences(of:"-",with:"") }
   let state = rand(), nonce = rand(), verifier = rand()+rand()
-  let host = prefs.string(forKey:"host") ?? UUID().uuidString.lowercased()
+  let host = hostURN(prefs.string(forKey:"host"))
   prefs.set(host,forKey:"host")
   let prior = prefs.string(forKey:"client")
   let params = NWParameters.tcp
@@ -79,8 +86,15 @@ final class Relay:NSObject,ObservableObject,WCSessionDelegate {
    }
    server.newConnectionHandler = { [weak self,weak server] conn in
     conn.start(queue:.main)
-    conn.receive(minimumIncompleteLength:1,maximumLength:16384) { data,_,_,_ in
-     guard let self,let server,self.listener === server,let port = server.port,let data,
+    func receive(_ prefix:Data) {
+     conn.receive(minimumIncompleteLength:1,maximumLength:16384) { chunk,_,complete,error in
+     guard let chunk, error == nil, prefix.count + chunk.count <= 32768 else {conn.cancel();return}
+     let data = prefix + chunk
+     guard data.range(of:Data([13,10])) != nil else {
+      if complete {conn.cancel()} else {receive(data)}
+      return
+     }
+     guard let self,let server,self.listener === server,let port = server.port,
        let path = String(decoding:data,as:UTF8.self).split(separator:" ").dropFirst().first,
        let url = URLComponents(string:String(path)),url.path == "/auth/callback",
        let items = url.queryItems else {conn.cancel();return}
@@ -107,6 +121,8 @@ final class Relay:NSObject,ObservableObject,WCSessionDelegate {
       await self.reload()
      }
     }
+   }
+   receive(Data())
    }
    server.start(queue:.main)
    DispatchQueue.main.asyncAfter(deadline:.now()+600) { [weak server] in
