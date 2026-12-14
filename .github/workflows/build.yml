@@ -1,50 +1,45 @@
-name: MAX Watch 0.7
+name: Iskra Apple Watch
 on:
   push:
-    branches: [main]
-  workflow_dispatch:
+    branches: [iskra-watch]
 permissions:
   contents: read
 jobs:
   build:
     runs-on: macos-15
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m py_compile Bridge/server.py Bridge/pictures.py
-      - name: Build unsigned Watch IPA
-        run: |
-          set -euo pipefail
+      - run: |
+          set -eo pipefail
           command -v xcodegen || brew install xcodegen
+          swift Icon.swift
           bash generate-icons.sh
           xcodegen generate
-          xcodebuild -project MaxForWatch2.xcodeproj -scheme MaxForWatch2 -destination 'generic/platform=iOS' -configuration Release -derivedDataPath out CODE_SIGNING_ALLOWED=NO build
-          mkdir -p Payload
-          ditto out/Build/Products/Release-iphoneos/MaxForWatch2.app Payload/MaxForWatch2.app
-          test -x Payload/MaxForWatch2.app/Watch/MaxWatch.app/MaxWatch
-          test -s Payload/MaxForWatch2.app/Assets.car
-          test -s Payload/MaxForWatch2.app/Watch/MaxWatch.app/Assets.car
-          zip -qry MAX-Watch-0.7.ipa Payload
-          unzip -tq MAX-Watch-0.7.ipa
+          xcodebuild -quiet -project Iskra.xcodeproj -scheme Iskra -destination 'generic/platform=iOS' -configuration Release -derivedDataPath out CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          ditto out/Build/Products/Release-iphoneos/Iskra.app Payload/Iskra.app
+          test -x Payload/Iskra.app/Watch/IskraWatch.app/IskraWatch
+          zip -qry Iskra-1.0.ipa Payload
+          shasum -a 256 Iskra-1.0.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: MAX-Watch-0.7
-          path: MAX-Watch-0.7.ipa
-          if-no-files-found: error
-  release:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: MAX-Watch-0.7
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          name: Iskra-IPA
+          path: Iskra-1.0.ipa
+      - name: Watch simulator
         run: |
-          if gh release view v0.7-watch >/dev/null 2>&1; then
-            gh release upload v0.7-watch MAX-Watch-0.7.ipa --clobber
-          else
-            gh release create v0.7-watch MAX-Watch-0.7.ipa --target "$GITHUB_SHA" --title "MAX Watch 0.7 (experimental)" --notes "Встроенная русская клавиатура для ответов на часах. Совместима с сервером 0.6. Для установки подпишите IPA через WatchBridge."
-          fi
+          set -eo pipefail
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k,ds in json.load(sys.stdin)["devices"].items() if "watchOS" in k for d in ds if "45mm" in d["name"] or "46mm" in d["name"] or "Ultra" in d["name"]))')
+          xcrun simctl boot "$udid"
+          xcodebuild -quiet -project Iskra.xcodeproj -target IskraWatch -sdk watchsimulator -configuration Debug SYMROOT="$PWD/simbuild" CODE_SIGNING_ALLOWED=NO build
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" simbuild/Debug-watchsimulator/IskraWatch.app
+          for i in 0 1 2; do
+            SIMCTL_CHILD_SAMPLE=$i xcrun simctl launch --terminate-running-process "$udid" com.demudaxm.iskrawrist.watchkitapp
+            sleep 5
+            xcrun simctl io "$udid" screenshot "screen$i.png"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Iskra-screens
+          path: screen*.png

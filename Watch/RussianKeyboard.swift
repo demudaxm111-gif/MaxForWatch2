@@ -33,7 +33,7 @@ struct RussianKeyboard: View {
             .font(.system(size: 15, weight: .semibold, design: .rounded))
             .padding(.horizontal, 2)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(active ? Color.blue : Color(white: 0.19), in: RoundedRectangle(cornerRadius: 8))
+            .background(active ? Color.teal : Color(white: 0.19), in: RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -51,7 +51,7 @@ struct RussianKeyboard: View {
     var body: some View {
         VStack(spacing: 3) {
             HStack(spacing: 4) {
-                Text(verbatim: draft.isEmpty ? "Ответ" : draft + "│")
+                Text(verbatim: draft.isEmpty ? "Вопрос" : draft + "│")
                     .foregroundStyle(draft.isEmpty ? Color.secondary : Color.white)
                     .lineLimit(1).truncationMode(.head)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -105,3 +105,4 @@ struct RussianKeyboard: View {
         .onAppear { shift = draft.isEmpty || draft.hasSuffix(". ") || draft.hasSuffix("! ") || draft.hasSuffix("? ") }
     }
 }
+
