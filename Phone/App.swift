@@ -73,8 +73,9 @@ final class PhonePairing: NSObject, ObservableObject, WCSessionDelegate {
                         Text("Вставь адрес и ключ из окна сервера на компьютере. Открой MAX Watch на часах. После передачи iPhone для переписки не нужен.")
                         Text("Не вводи SMS-код или пароль MAX.").foregroundStyle(.secondary)
                     }
-                }.navigationTitle("MAX Watch 0.7")
+                }.navigationTitle("MAX Watch 0.8")
             }
         }
     }
 }
+

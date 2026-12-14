@@ -113,7 +113,12 @@ def make_app(client, ready, key, db, allow_send=False):
 
     async def messages(request):
         cid = int(request.match_info["chat"])
-        rows = await client.fetch_history(chat_id=cid, backward=30)
+        before = int(request.match_info.get("before", "0"))
+        if before:
+            rows = await client.fetch_history(chat_id=cid, backward=31, from_time=before)
+            rows = sorted((m for m in rows if m.time and m.time < before), key=lambda m: m.time)[-30:]
+        else:
+            rows = await client.fetch_history(chat_id=cid, backward=30)
         me = getattr(getattr(client.me, "contact", None), "id", None)
         users = await profiles(m.sender for m in rows if m.sender != me)
         result = []
@@ -124,7 +129,8 @@ def make_app(client, ready, key, db, allow_send=False):
             if not text and kind(message.link) == "FORWARD":
                 text = field(message.link.message, "text") or ""
             row = {"id": str(message.id), "sender": sender or "Участник", "text": text,
-                   "photos": [], "pictures": [], "bridge": 6}
+                   "photos": [], "pictures": [], "bridge": 6, "stamp": message.time,
+                   "mine": me is not None and message.sender == me}
             result.append(row)
             for original, item in walk_photos(message):
                 task = asyncio.create_task(pictures.resolve(client, cid, original, item))
@@ -179,6 +185,7 @@ def make_app(client, ready, key, db, allow_send=False):
     app.router.add_get("/media/{key:[a-f0-9]{32}}/{size:thumb|full}", pictures.serve, name="picture")
     app.router.add_get("/chats", chats)
     app.router.add_get(r"/chats/{chat:-?\d{1,20}}/messages", messages)
+    app.router.add_get(r"/chats/{chat:-?\d{1,20}}/messages/before/{before:[1-9]\d{0,14}}", messages)
     app.router.add_post(r"/chats/{chat:-?\d{1,20}}/messages", send)
     return app
 

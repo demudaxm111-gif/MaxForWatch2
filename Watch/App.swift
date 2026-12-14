@@ -16,6 +16,8 @@ struct Message: Decodable, Identifiable {
     let photos: [String]?
     let pictures: [ChatPhoto]?
     let bridge: Int?
+    let stamp: Int64?
+    let mine: Bool?
     var images: [ChatPhoto] {
         pictures ?? (photos ?? []).map { ChatPhoto(source: $0, key: nil) }
     }
@@ -116,38 +118,136 @@ final class WatchPairing: NSObject, ObservableObject, WCSessionDelegate {
     @StateObject private var pairing = WatchPairing()
     var body: some Scene {
         WindowGroup {
-            ChatsView(store: store).onAppear { pairing.start(store: store) }
+            #if targetEnvironment(simulator)
+            switch ProcessInfo.processInfo.environment["SAMPLE"] {
+            case "1":
+                NavigationStack { Conversation(chat:Chat(id:"1",title:"Саша",avatar:nil),settings:Settings()) }
+            case "2":
+                NavigationStack { WallpaperPicker() }
+            default: ChatsView(store:store)
+            }
+            #else
+            ChatsView(store:store).onAppear { pairing.start(store:store) }
+            #endif
         }
     }
 }
+enum Paper: String, CaseIterable {
+    case night = "Созвездия", sea = "Волны", dusk = "Сумерки", black = "Чёрный"
+    var tint: Color {
+        switch self {
+        case .night: return Color(red:0.39,green:0.74,blue:1)
+        case .sea: return Color(red:0.34,green:0.91,blue:0.80)
+        case .dusk: return Color(red:0.87,green:0.70,blue:1)
+        case .black: return .white
+        }
+    }
+    var base: Color {
+        switch self {
+        case .night: return Color(red:0.055,green:0.13,blue:0.25)
+        case .sea: return Color(red:0.015,green:0.20,blue:0.22)
+        case .dusk: return Color(red:0.22,green:0.10,blue:0.29)
+        case .black: return .black
+        }
+    }
+    var bubble: Color {
+        switch self {
+        case .night: return Color(red:0.10,green:0.31,blue:0.63)
+        case .sea: return Color(red:0.02,green:0.35,blue:0.34)
+        case .dusk: return Color(red:0.37,green:0.20,blue:0.55)
+        case .black: return Color(white:0.24)
+        }
+    }
+}
+struct Wallpaper: View {
+    let paper:Paper
+    var body: some View {
+        ZStack {
+            LinearGradient(colors:[.black,paper.base,.black],startPoint:.topLeading,endPoint:.bottomTrailing)
+            Canvas { ctx, size in
+                if paper == .night {
+                    for i in 0..<62 {
+                        let x = size.width * CGFloat((i*71+9)%103)/103
+                        let y = size.height * CGFloat((i*i*3+i*37+7)%107)/107
+                        let r:CGFloat = i%7 == 0 ? 1.15 : 0.55
+                        ctx.fill(Path(ellipseIn:CGRect(x:x,y:y,width:2*r,height:2*r)),with:.color(.white.opacity(i%7 == 0 ? 0.48 : 0.24)))
+                    }
+                } else if paper != .black {
+                    for i in 0..<12 {
+                        var line = Path()
+                        let y = CGFloat(i)*size.height/10
+                        line.move(to:CGPoint(x:0,y:y))
+                        line.addCurve(to:CGPoint(x:size.width,y:y-24),control1:CGPoint(x:size.width*0.4,y:y-60),control2:CGPoint(x:size.width*0.6,y:y+30))
+                        ctx.stroke(line,with:.color(paper.tint.opacity(0.13)),lineWidth:0.8)
+                    }
+                }
+            }
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+struct WallpaperPicker:View {
+    @AppStorage("wallpaper") var chosen = Paper.night.rawValue
+    var body:some View {
+        ScrollView {
+            VStack(spacing:6) {
+                ForEach(Paper.allCases,id:\.rawValue) { p in
+                    Button { chosen = p.rawValue } label: {
+                        HStack {
+                            Text(p.rawValue).font(.headline)
+                            Spacer()
+                            if chosen == p.rawValue { Image(systemName:"checkmark.circle.fill").foregroundStyle(p.tint) }
+                        }.padding(12).background(Wallpaper(paper:p)).clipShape(RoundedRectangle(cornerRadius:15))
+                        .overlay(RoundedRectangle(cornerRadius:15).stroke(p.tint.opacity(chosen == p.rawValue ? 0.8 : 0.2)))
+                    }.buttonStyle(.plain)
+                }
+            }.padding(2)
+        }.navigationTitle("Обои")
+    }
+}
+
 struct ChatsView: View {
     @ObservedObject var store: Store
     @State private var chats: [Chat] = []
     @State private var busy = false
     @State private var status = ""
+    @AppStorage("wallpaper") private var chosen = Paper.night.rawValue
     var body: some View {
         NavigationStack {
-            List {
-                NavigationLink("Подключение") { Setup(store: store) }
-                Button("Обновить") { Task { await load() } }.disabled(busy)
-                if busy { ProgressView() }
-                if !store.status.isEmpty { Text(store.status).font(.caption) }
-                if !status.isEmpty { Text(status).font(.caption) }
-                ForEach(chats) { chat in
-                    NavigationLink { Conversation(chat: chat, settings: store.settings) } label: { HStack(spacing: 8) {
-                            Avatar(chat: chat)
-                            Text(chat.title).font(.headline).lineLimit(2)
-                        } }
-                }
-            }.navigationTitle("MAX").task(id: store.settings.address + "|" + store.settings.key) {
+            ScrollView {
+                LazyVStack(spacing:5) {
+                    if busy { ProgressView() }
+                    if !status.isEmpty { Text(status).font(.caption) }
+                    ForEach(chats) { chat in
+                        NavigationLink { Conversation(chat:chat,settings:store.settings) } label: {
+                            HStack(spacing:8) {
+                                Avatar(chat:chat)
+                                Text(chat.title).font(.system(.headline,design:.rounded)).lineLimit(2)
+                                Spacer(minLength:0)
+                                Image(systemName:"chevron.right").font(.caption2).foregroundStyle(.secondary)
+                            }.padding(7).background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:17))
+                        }.buttonStyle(.plain)
+                    }
+                    if !store.status.isEmpty { Text(store.status).font(.caption) }
+                    NavigationLink { WallpaperPicker() } label: {Label("Обои",systemImage:"photo.on.rectangle")}
+                    Button { Task { await load() } } label: { Label("Обновить",systemImage:"arrow.clockwise") }.disabled(busy)
+                    NavigationLink { Setup(store:store) } label: {Label("Подключение",systemImage:"link")}
+                }.padding(.horizontal,2).padding(.bottom,8)
+            }.background(Wallpaper(paper:Paper(rawValue:chosen) ?? .night).ignoresSafeArea())
+            .navigationTitle("MAX").task(id:store.settings.address+"|"+store.settings.key) {
                 chats = []
+                #if targetEnvironment(simulator)
+                if ProcessInfo.processInfo.environment["SAMPLE"] == "0" {
+                    chats = ["Саша","Друзья","Лера","Избранное","Миша"].map { Chat(id:$0,title:$0,avatar:nil) }
+                    return
+                }
+                #endif
                 if !store.settings.key.isEmpty { await load() }
             }
         }
     }
     @MainActor private func load() async {
-        guard !busy else { return }; busy = true; defer { busy = false }
-        do { chats = try await API(settings: store.settings).request("/chats"); status = chats.isEmpty ? "Нет чатов" : "" }
+        guard !busy else {return}; busy = true; defer { busy = false }
+        do { chats = try await API(settings:store.settings).request("/chats"); status = chats.isEmpty ? "Нет чатов" : "" }
         catch { status = error.localizedDescription }
     }
 }
@@ -165,6 +265,28 @@ struct Setup: View {
         }.navigationTitle("Подключение").onAppear { draft = store.settings }
     }
 }
+struct Bubble:View {
+    let m:Message
+    let settings:Settings
+    let paper:Paper
+    var mine:Bool { m.mine ?? (m.sender == "Я") }
+    var body:some View {
+        VStack(alignment:.leading,spacing:4) {
+            if !mine { Text(m.sender).font(.system(.caption2,design:.rounded).weight(.semibold)).foregroundStyle(paper.tint) }
+            if !m.text.isEmpty { Text(verbatim:m.text).font(.body).fixedSize(horizontal:false,vertical:true) }
+            let photos = m.images
+            ForEach(photos.indices,id:\.self) { i in
+                NavigationLink { PhotoView(photo:photos[i],settings:settings) } label: {
+                    PhotoPreview(photo:photos[i],settings:settings)
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal,10).padding(.vertical,7)
+        .background(mine ? paper.bubble : Color(white:0.115).opacity(0.94),in:RoundedRectangle(cornerRadius:15))
+        .padding(mine ? .leading : .trailing,14)
+        .frame(maxWidth:.infinity,alignment:mine ? .trailing : .leading)
+    }
+}
 struct Conversation: View {
     let chat: Chat
     let settings: Settings
@@ -173,63 +295,114 @@ struct Conversation: View {
     @State private var status = ""
     @State private var busy = false
     @State private var confirm = false
+    @State private var composing = false
     @State private var operation = UUID().uuidString
+    @State private var more = false
+    @State private var historyError = ""
+    @State private var jump = 0
+    @AppStorage("wallpaper") private var chosen = Paper.night.rawValue
+    var paper:Paper { Paper(rawValue:chosen) ?? .night }
     var body: some View {
-        List {
-            Button("Обновить") { Task { await load() } }.disabled(busy)
-            if busy { ProgressView() }
-            if !status.isEmpty { Text(status).font(.caption) }
-            ForEach(messages) { m in
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(m.sender).font(.caption2).foregroundStyle(.cyan)
-                    if !m.text.isEmpty { Text(m.text) }
-                    let photos = m.images
-                    if !photos.isEmpty {
-                        ForEach(photos.indices, id: \.self) { index in
-                            NavigationLink {
-                                PhotoView(photo: photos[index], settings: settings)
-                            } label: {
-                                PhotoPreview(photo: photos[index], settings: settings)
-                            }.buttonStyle(.plain)
-                        }
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(spacing:6) {
+                    if more {
+                        Button("Раньше") { Task { await older(reader) } }.font(.footnote).disabled(busy)
+                        if !historyError.isEmpty {Text(historyError).font(.caption2)}
                     }
-                }
+                    ForEach(messages) { m in
+                        Bubble(m:m,settings:settings,paper:paper).id(m.id)
+                    }
+                    if busy && messages.isEmpty { ProgressView() }
+                    if !status.isEmpty {Text(status).font(.footnote).foregroundStyle(.secondary)}
+                    Button { composing = true } label: {
+                        Label(draft.isEmpty ? "Ответить" : "Черновик",systemImage:"arrowshape.turn.up.left.fill")
+                            .font(.system(.footnote,design:.rounded).weight(.medium))
+                            .foregroundStyle(paper.tint)
+                            .frame(maxWidth:.infinity).padding(.vertical,8)
+                            .background(paper.tint.opacity(0.16),in:Capsule())
+                    }.buttonStyle(.plain).disabled(busy).id("composer")
+                }.padding(.horizontal,3).padding(.bottom,5)
             }
-            NavigationLink {
-                RussianKeyboard(draft: $draft)
-            } label: {
-                Label("Русская клавиатура", systemImage: "keyboard")
-                    .font(.callout)
+            .defaultScrollAnchor(.bottom)
+            .onChange(of:jump) { _,_ in
+                DispatchQueue.main.async { reader.scrollTo("composer",anchor:.bottom) }
             }
-            .disabled(busy)
-            TextField("Ответ", text: $draft).disabled(busy).onChange(of: draft) { _, _ in operation = UUID().uuidString }
-            Button("Отправить") { confirm = true }.disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }.navigationTitle(chat.title).task { if messages.isEmpty { await load() } }
-        .confirmationDialog("Отправить сообщение?", isPresented: $confirm) {
-            Button("Отправить") { Task { await send() } }; Button("Отмена", role: .cancel) {}
         }
+        .background(Wallpaper(paper:paper).ignoresSafeArea())
+        .navigationTitle(chat.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { if messages.isEmpty { await load() } }
+        .sheet(isPresented:$composing) {
+            NavigationStack {
+                ScrollView {
+                    VStack(spacing:6) {
+                        NavigationLink { RussianKeyboard(draft:$draft) } label: {
+                            Label("Русская клавиатура",systemImage:"keyboard").font(.footnote)
+                        }
+                        TextField("Ответ",text:$draft)
+                        if !draft.isEmpty { Text(verbatim:draft).font(.footnote).fixedSize(horizontal:false,vertical:true) }
+                        if !status.isEmpty && !messages.isEmpty { Text(status).font(.caption2) }
+                        Button("Отправить") { confirm = true }.disabled(draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                            .buttonStyle(.borderedProminent).tint(.blue)
+                        if busy { ProgressView() }
+                    }.disabled(busy)
+                }.navigationTitle(chat.title)
+                .confirmationDialog("Отправить сообщение?",isPresented:$confirm) {
+                    Button("Отправить") { Task { await send() } }
+                    Button("Отмена",role:.cancel) {}
+                }
+            }.interactiveDismissDisabled(busy)
+        }
+        .onChange(of:draft) { _,_ in operation = UUID().uuidString }
     }
     @MainActor private func load() async {
-        guard !busy else { return }; busy = true; defer { busy = false }
-        do { messages = try await API(settings: settings).request("/chats/\(chat.id)/messages"); status = messages.isEmpty ? "Нет сообщений" : ""
-            if let first = messages.first, (first.bridge ?? 0) < 6 {
-                status = "Для фото запусти сервер 0.6 на ПК"
+        guard !busy else {return}; busy = true; defer { busy = false }
+        do {
+            var rows:[Message]
+            #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.environment["SAMPLE"] == "1" {
+                try await Task.sleep(nanoseconds:350_000_000)
+                rows = (0..<30).map { i in
+                    let text = [27:"Ты уже вышел?",28:"Да, еду!",29:"Жду у парка 🌿"][i] ?? "Сообщение №" + String(i+1)
+                    return Message(id:String(i),sender:i%2 == 0 ? "Я" : "Саша",text:text,photos:nil,pictures:nil,bridge:6,stamp:nil,mine:nil)
+                }
+            } else {
+                rows = try await API(settings:settings).request("/chats/\(chat.id)/messages")
             }
-        }
-        catch { status = error.localizedDescription }
+            #else
+            rows = try await API(settings:settings).request("/chats/\(chat.id)/messages")
+            #endif
+            messages = rows
+            more = rows.count >= 30 && rows.first?.stamp != nil
+            status = rows.isEmpty ? "Нет сообщений" : ""
+            jump += 1
+        } catch { if !Task.isCancelled { status = error.localizedDescription } }
+    }
+    @MainActor private func older(_ reader:ScrollViewProxy) async {
+        guard !busy,let first = messages.first,let stamp = first.stamp else {return}
+        busy = true; historyError = ""; defer {busy = false}
+        do {
+            let rows:[Message] = try await API(settings:settings).request("/chats/\(chat.id)/messages/before/\(stamp)")
+            var ids = Set(messages.map(\.id))
+            let earlier = rows.filter { ids.insert($0.id).inserted }
+            more = rows.count >= 30 && !earlier.isEmpty && (earlier.first?.stamp ?? stamp) < stamp
+            if !earlier.isEmpty {
+                messages.insert(contentsOf:earlier,at:0)
+                DispatchQueue.main.async { reader.scrollTo(first.id,anchor:.top) }
+            }
+        } catch { historyError = "Не загрузилось. Попробуй ещё раз." }
     }
     @MainActor private func send() async {
-        guard !busy else { return }; busy = true
+        guard !busy else {return}; busy = true
         do {
-            let body = try JSONEncoder().encode(Outgoing(text: draft, operation_id: operation))
-            let ack: Ack = try await API(settings: settings).request("/chats/\(chat.id)/messages", body: body)
+            let body = try JSONEncoder().encode(Outgoing(text:draft,operation_id:operation))
+            let ack:Ack = try await API(settings:settings).request("/chats/\(chat.id)/messages",body:body)
             guard ack.ok else { throw Failure("Нет подтверждения") }
-            draft = ""; operation = UUID().uuidString; busy = false; await load()
+            draft = ""; operation = UUID().uuidString; composing = false; busy = false; await load()
         } catch { status = error.localizedDescription + " · проверь чат перед повтором"; busy = false }
     }
 }
-
-
 // Requests to a CDN never use bridge headers or persistent cookies.
 enum Pictures {
     static let session: URLSession = {
@@ -336,7 +509,7 @@ struct PhotoPreview: View {
                 ProgressView()
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 132)
+        .frame(maxWidth: .infinity).frame(height: 110)
         .clipShape(RoundedRectangle(cornerRadius: 9))
         .accessibilityLabel("Открыть фотографию")
         .task(id: photo) {

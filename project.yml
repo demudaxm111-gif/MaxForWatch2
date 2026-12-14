@@ -3,9 +3,9 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     GENERATE_INFOPLIST_FILE: YES
-    MARKETING_VERSION: "0.7"
+    MARKETING_VERSION: "0.8"
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-    CURRENT_PROJECT_VERSION: 7
+    CURRENT_PROJECT_VERSION: 8
 targets:
   MaxForWatch2:
     type: application
@@ -43,3 +43,4 @@ schemes:
     build:
       targets:
         MaxForWatch2: all
+
