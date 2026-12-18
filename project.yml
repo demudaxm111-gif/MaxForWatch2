@@ -1,45 +1,36 @@
-name: MaxForWatch2
+# The Xcode project is generated with XcodeGen: ./generate.sh (uses the team and bundle ID from Config/local.env)
+name: HuaSideload
+options:
+  deploymentTarget:
+    iOS: "17.0"
 settings:
   base:
+    DEVELOPMENT_TEAM: ${HUASIDELOAD_TEAM_ID}
+    CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
-    GENERATE_INFOPLIST_FILE: YES
-    MARKETING_VERSION: "0.7"
-    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-    CURRENT_PROJECT_VERSION: 7
 targets:
-  MaxForWatch2:
+  HuaSideload:
     type: application
     platform: iOS
-    deploymentTarget: "17.0"
-    sources: [Phone]
+    sources:
+      - path: HuaSideload
+        excludes: ["Info.plist"]
+      # Output of tools/build-watch-app.sh: the app lists these under "Watch apps"
+      - path: WatchApps
+        optional: true
+        buildPhase: resources
+        includes: ["*.bin"]
+    info:
+      path: HuaSideload/Info.plist
+      properties:
+        CFBundleDisplayName: HuaSideload
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        NSBluetoothAlwaysUsageDescription: Needed to connect to your Huawei watch over Bluetooth.
+        UIBackgroundModes: [bluetooth-central]
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.demudaxm.maxforwatch2
-        INFOPLIST_KEY_CFBundleDisplayName: MAX Watch
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        PRODUCT_BUNDLE_IDENTIFIER: ${HUASIDELOAD_BUNDLE_ID}
         TARGETED_DEVICE_FAMILY: "1"
-    dependencies:
-      - target: MaxWatch
-        link: false
-        embed: true
-        copy:
-          destination: wrapper
-          subpath: Watch
-  MaxWatch:
-    type: application
-    platform: watchOS
-    deploymentTarget: "10.0"
-    sources: [Watch]
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.demudaxm.maxforwatch2.watchkitapp
-        INFOPLIST_KEY_CFBundleDisplayName: MAX Watch
-        INFOPLIST_KEY_WKApplication: YES
-        INFOPLIST_KEY_WKCompanionAppBundleIdentifier: com.demudaxm.maxforwatch2
-        INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp: YES
-        TARGETED_DEVICE_FAMILY: "4"
-schemes:
-  MaxForWatch2:
-    build:
-      targets:
-        MaxForWatch2: all
