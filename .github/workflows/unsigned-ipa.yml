@@ -32,7 +32,13 @@ jobs:
           major=$(xcodebuild -version | head -n 1 | awk '{print $2}' | cut -d. -f1)
           test "$major" -ge 16
           if ! command -v xcodegen >/dev/null; then
-            brew install xcodegen
+            curl -fsSL --retry 2 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/tool.zip"
+            echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/tool.zip" | shasum -a 256 -c -
+            unzip -q "$RUNNER_TEMP/tool.zip" -d "$RUNNER_TEMP/tools"
+            bin="$(find "$RUNNER_TEMP/tools" -name xcodegen -type f | head -1)"
+            chmod +x "$bin"
+            export PATH="$(dirname "$bin"):$PATH"
+            dirname "$bin" >> "$GITHUB_PATH"
           fi
           xcodegen --version | tee output/xcodegen-version.txt
       - name: Generate project
@@ -87,3 +93,4 @@ jobs:
           path: output/
           if-no-files-found: error
           retention-days: 7
+
