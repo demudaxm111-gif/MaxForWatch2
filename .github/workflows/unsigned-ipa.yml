@@ -30,7 +30,7 @@ jobs:
           mkdir -p output
           git rev-parse HEAD | tee output/source-commit.txt
           xcodebuild -version | tee output/xcode-version.txt
-          major=$(xcodebuild -version | head -n 1 | awk '{print $2}' | cut -d. -f1)
+          major=$(head -n 1 output/xcode-version.txt | awk '{print $2}' | cut -d. -f1)
           test "$major" -ge 16
           if ! command -v xcodegen >/dev/null; then
             curl -fsSL --retry 2 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/tool.zip"
