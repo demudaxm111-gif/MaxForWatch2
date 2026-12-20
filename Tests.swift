@@ -53,7 +53,9 @@ var codec=SpeechCodec()
 let call=UUID()
 var peak=0.0
 for k in 0..<100 {
-    let source=(0..<160).map{Float(sin(Double(k*160+$0)*2*Double.pi*440/8000)*0.45)}
+    let omega:Double=0.3455751918948773
+    var source=[Float]()
+    for t in 0..<160 { let phase=Double(k*160+t)*omega;source.append(Float(sin(phase))*0.45) }
     let packed=codec.encode(source)
     let wireAudio=VoiceFrame(call:call,sequence:UInt32(k),audio:packed).data
     precondition(wireAudio.count+28<=182)
@@ -62,7 +64,9 @@ for k in 0..<100 {
     precondition(parsed.call==call && parsed.sequence==UInt32(k))
     let out=SpeechCodec.decode(parsed.audio)!
     precondition(out.count==source.count)
-    let mse=zip(out,source).reduce(0.0){$0+pow(Double($1.0-$1.1),2)}/160
+    var errSum:Double=0
+    for t in 0..<160 { let diff=Double(out[t])-Double(source[t]);errSum+=diff*diff }
+    let mse=errSum/160.0
     peak=max(peak,sqrt(mse))
 }
 precondition(peak<0.08 && SpeechCodec.decode(Data(repeating:255,count:83))==nil)
