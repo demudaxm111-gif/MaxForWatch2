@@ -118,3 +118,27 @@ recovered.withUnsafeMutableBufferPointer{lossy.render($0.baseAddress!,$0.count)}
 precondition(Array(recovered[(7*160)...])==Array(reference[(7*160)..<(20*160)]))
 print("PASS: synthesized speech",duration,"seconds,",captured.count,"frames; 100 ms bursts, zero playout underruns, gap recovery")
 
+
+let old=Data(#"{"id":"test","name":"A","messages":[{"id":"00000000-0000-0000-0000-000000000001","body":"hello","mine":false,"date":0,"delivered":true}]}"#.utf8)
+let oldHistory=try JSONDecoder().decode(ThreadLog.self,from:old)
+precondition(oldHistory.messages[0].extra==nil)
+let media:[Extra]=[.photo(Data([255,216,255])+Data(repeating:7,count:29997)),.place(7.92,98.31),.voice(Data(count:4)+Data("ftyp".utf8)+Data(count:12500))]
+for item in media {
+    let m=Packet(id:UUID(),body:item.label,ack:false,extra:item,group:true)
+    let encrypted=try alice.pack(m,to:bob.pub,room:room)
+    let frameData=try JSONEncoder().encode(encrypted)
+    let unpacked=try bob.unpack(encrypted,room:room)
+    precondition(unpacked?.extra?.valid==true && frameData.count<=100000)
+}
+precondition(!Extra.place(-100,22).valid && !Extra.photo(Data(count:35000)).valid)
+var receiptTest=ThreadLog(id:"group",name:"Team")
+receiptTest.messages=[Message(id:id,body:"test",mine:true,waiting:["a","b"])]
+receiptTest.confirm(id,from:"a");receiptTest.confirm(id,from:"a")
+precondition(!receiptTest.messages[0].delivered)
+receiptTest.confirm(id,from:"b");precondition(receiptTest.messages[0].delivered)
+var grid=RoundState(kind:.grid);grid.moves=[0,3,1,4,2]
+precondition(grid.won && grid.valid && !grid.can(8))
+grid.moves=[0,0];precondition(!grid.valid)
+var sticks=RoundState(kind:.sticks);sticks.moves=Array(repeating:3,count:7)
+precondition(sticks.valid && sticks.won && !sticks.can(1))
+print("PASS: media packets, old chats, room receipts, grid and sticks")

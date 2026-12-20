@@ -55,7 +55,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
     func acceptDirect(_ packet:Packet,_ p:MCPeerID,viaRadio:Bool){
         guard var log=logs[p.displayName] else{return}
         let fresh = !log.messages.contains(where:{$0.id==packet.id})
-        if packet.ack && fresh {return}
+        if packet.group==true || (packet.ack && fresh) || (fresh && !log.accepts(packet,mine:false)) {return}
         log.receive(packet)
         if save(log) && !packet.ack {
             if fresh {Alerts.shared.post(p.displayName,packet)}
@@ -151,27 +151,65 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
         let callback = answer; answer = nil; incoming = false
         callback?(true,session)
     }
-    func send(_ body:String,to id:String,retry:UUID? = nil)->Bool {
-        if let relay,let m=members[id],var log=logs[id] {
-            let packet=Packet(id:retry ?? UUID(),body:body,ack:false)
-            guard packet.valid else{return false}
-            if retry==nil {
-                log.messages.append(Message(id:packet.id,body:body,mine:true))
-                guard save(log) else{return false}
-            }
-            warning=relay.send(packet,to:m.pub) ? "" : "Пока нет маршрута. Зажми сообщение для повтора."
-            return true
-        }
-        guard let peer = connected,peer.displayName==id,var log = logs[id] else{return false}
-        let p = Packet(id:retry ?? UUID(),body:body,ack:false)
-        guard p.valid else{return false}
-        if retry == nil {
-            log.messages.append(Message(id:p.id,body:body,mine:true))
+    func openRoom(){
+        guard let relay else{return}
+        let id=relay.roomID
+        if logs[id] == nil && !save(ThreadLog(id:id,name:"Группа · "+relay.group)){return}
+        path=[id]
+    }
+    func send(_ body:String,to id:String,retry:UUID? = nil,extra:Extra? = nil)->Bool {
+        guard var log=logs[id] else{return false}
+        let group=id.hasPrefix("group:")
+        let previous=log.messages.first{$0.id==retry && $0.mine}
+        if retry != nil && previous==nil {return false}
+        let attachment=previous?.extra ?? extra
+        let p=Packet(id:retry ?? UUID(),body:body,ack:false,extra:attachment,group:group ? true:nil)
+        guard p.valid,let bytes=try? JSONEncoder().encode(p),bytes.count<64000 else{warning="Слишком большой файл";return false}
+        guard retry != nil || log.accepts(p,mine:true) else{warning="Этот ход уже сделан";return false}
+        var targets=[Member]()
+        if group {
+            guard id==relay?.roomID else{return false}
+            targets=members.values.filter{previous?.waiting?.contains($0.id) ?? true}
+            if targets.isEmpty {warning="Получатели сейчас вне сети";return false}
+        } else if let m=members[id],relay != nil {targets=[m]}
+        else if connected?.displayName != id {warning="Нет связи с собеседником";return false}
+        if retry==nil {
+            var m=Message(id:p.id,body:body,mine:true,extra:attachment)
+            if group {m.waiting=targets.map{$0.id}}
+            log.messages.append(m)
             guard save(log) else{return false}
         }
-        transmit(p,peer)
+        warning=""
+        if let relay,!targets.isEmpty {
+            for target in targets {
+                if !relay.send(p,to:target.pub){warning="Не все сообщения отправлены. Зажми для повтора."}
+            }
+        } else if let peer=connected {transmit(p,peer)}
         return true
     }
+    func share(_ extra:Extra,to id:String)->Bool {send(extra.label,to:id,extra:extra)}
+    func receiveMesh(_ p:Packet,from id:String,key:Data,via r:Relay){
+        let group=p.group==true
+        let dialog=group ? r.roomID:id
+        let sender=members[id]?.name ?? Identity.label(key)
+        var log=logs[dialog] ?? ThreadLog(id:dialog,name:group ? "Группа · "+r.group:sender)
+        if p.ack {
+            guard log.messages.contains(where:{$0.mine && $0.id==p.id}) else{return}
+            if group {log.confirm(p.id,from:id)} else {log.receive(p)}
+            _=save(log);return
+        }
+        if group,case .game?=p.extra {return}
+        let fresh = !log.messages.contains(where:{$0.id==p.id})
+        if fresh {
+            guard log.accepts(p,mine:false) else{return}
+            log.receive(p)
+            if group {log.messages[log.messages.count-1].author=sender+" · "+String(Identity.label(key).prefix(4))}
+            guard save(log) else{return}
+            Alerts.shared.post(dialog,p)
+        }
+        _=r.send(Packet(id:p.id,body:"",ack:true,group:p.group),to:key)
+    }
+
     private func transmit(_ p:Packet,_ peer:MCPeerID){
         guard let d=try? JSONEncoder().encode(p) else{return}
         if session?.connectedPeers.contains(peer)==true {
@@ -264,6 +302,7 @@ final class Relay: NSObject, MCNearbyServiceAdvertiserDelegate,MCNearbyServiceBr
     let room:Data
     let name:String
     let service="ryadom-hop"
+    var roomID:String {"group:"+room.base64EncodedString()}
     var group:String {Identity.label(room)}
     var ad:MCNearbyServiceAdvertiser?
     var scan:MCNearbyServiceBrowser?
@@ -378,14 +417,7 @@ final class Relay: NSObject, MCNearbyServiceAdvertiserDelegate,MCNearbyServiceBr
                 if reply {self.hello()}
             } else if f.target==self.key.pub {
                 guard let packet=try? self.key.unpack(f,room:self.room) else{return}
-                var log=owner.logs[id] ?? ThreadLog(id:id,name:owner.members[id]?.name ?? Identity.label(f.origin))
-                if packet.ack && !log.messages.contains(where:{$0.mine && $0.id==packet.id}){return}
-                let fresh = !log.messages.contains(where:{$0.id==packet.id})
-                log.receive(packet)
-                if owner.save(log) && !packet.ack {
-                    _=self.send(Packet(id:packet.id,body:"",ack:true),to:f.origin)
-                    if fresh { Alerts.shared.post(id,packet) }
-                }
+                owner.receiveMesh(packet,from:id,key:f.origin,via:self)
                 return
             }
             if let next=f.next,self.broadcast(next,except:s),f.target != nil {owner.forwarded += 1}

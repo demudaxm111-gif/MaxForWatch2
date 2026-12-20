@@ -4,7 +4,13 @@ struct Packet: Codable {
     let id: UUID
     let body: String
     let ack: Bool
-    var valid: Bool { ack ? body.isEmpty : !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && body.count <= 2000 }
+    var extra:Extra? = nil
+    var group:Bool? = nil
+    var valid:Bool {
+        if ack {return body.isEmpty && extra==nil}
+        if let extra {return extra.valid && body==extra.label}
+        return !body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && body.count<=2000 && body.utf8.count<=12000
+    }
     static func decode(_ data: Data) -> Packet? {
         guard data.count <= 65536, let p = try? JSONDecoder().decode(Self.self, from: data), p.valid else { return nil }
         return p
@@ -16,6 +22,9 @@ struct Message: Codable, Identifiable {
     var mine: Bool
     var date = Date()
     var delivered = false
+    var extra:Extra? = nil
+    var author:String? = nil
+    var waiting:[String]? = nil
 }
 struct ThreadLog: Codable, Identifiable {
     let id: String
@@ -25,7 +34,7 @@ struct ThreadLog: Codable, Identifiable {
         if p.ack {
             if let i = messages.firstIndex(where: { $0.mine && $0.id == p.id }) { messages[i].delivered = true }
         } else if !messages.contains(where: { $0.id == p.id }) {
-            messages.append(Message(id:p.id,body:p.body,mine:false))
+            messages.append(Message(id:p.id,body:p.body,mine:false,extra:p.extra))
         }
     }
 }
@@ -107,5 +116,74 @@ struct Fragments {
         bytes.append(contentsOf:d.dropFirst())
         if h & 2 != 0 {active=false;let value=bytes;bytes=Data();return value}
         return nil
+    }
+}
+
+enum FunKind:String,Codable {case grid,sticks}
+struct RoundState:Codable {
+    var match=UUID()
+    let kind:FunKind
+    var moves=[Int]()
+    var title:String {kind == .grid ? "Крестики-нолики":"21 палочка"}
+    var left:Int {21-moves.reduce(0,+)}
+    func mark(_ n:Int)->String {
+        guard let i=moves.firstIndex(of:n) else{return ""}
+        return i%2==0 ? "X":"O"
+    }
+    var won:Bool {
+        if kind == .sticks {return left==0}
+        for row in [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]] {
+            let a=mark(row[0])
+            if !a.isEmpty && a==mark(row[1]) && a==mark(row[2]) {return true}
+        }
+        return false
+    }
+    var over:Bool {won || (kind == .grid && moves.count==9)}
+    func can(_ v:Int)->Bool {
+        if over {return false}
+        if kind == .sticks {return (1...3).contains(v) && v<=left}
+        return (0...8).contains(v) && !moves.contains(v)
+    }
+    var valid:Bool {
+        guard moves.count<=21 else{return false}
+        var g=RoundState(kind:kind)
+        for v in moves {guard g.can(v) else{return false};g.moves.append(v)}
+        return true
+    }
+}
+enum Extra:Codable {
+    case photo(Data),voice(Data),place(Double,Double),game(RoundState)
+    var valid:Bool {
+        switch self {
+        case .photo(let d):return (3...30000).contains(d.count) && d.starts(with:[255,216,255])
+        case .voice(let d):return (12...30000).contains(d.count) && d.dropFirst(4).prefix(4)==Data("ftyp".utf8)
+        case .place(let x,let y):return (-90...90).contains(x) && (-180...180).contains(y)
+        case .game(let g):return g.valid
+        }
+    }
+    var label:String {
+        switch self {
+        case .photo:return "Фотография"
+        case .voice:return "Голосовое сообщение"
+        case .place:return "Геопозиция"
+        case .game(let g):return g.title
+        }
+    }
+}
+extension ThreadLog {
+    func accepts(_ p:Packet,mine:Bool)->Bool {
+        guard case .game(let game)?=p.extra else{return true}
+        guard game.valid else{return false}
+        for old in messages.reversed() {
+            if case .game(let g)?=old.extra,g.match==game.match {
+                return old.mine != mine && g.kind==game.kind && game.moves.count==g.moves.count+1 && game.moves.starts(with:g.moves)
+            }
+        }
+        return game.moves.isEmpty
+    }
+    mutating func confirm(_ receipt:UUID,from peer:String){
+        guard let i=messages.firstIndex(where:{$0.mine && $0.id==receipt}),var pending=messages[i].waiting else{return}
+        pending.removeAll{$0==peer}
+        messages[i].waiting=pending;messages[i].delivered=pending.isEmpty
     }
 }

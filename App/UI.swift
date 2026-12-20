@@ -123,7 +123,7 @@ struct Chat:View {
     let id:String
     @EnvironmentObject var link:Link
     @State private var draft=""
-    var online:Bool {link.connected?.displayName == id || link.members[id] != nil}
+    var online:Bool {link.relay?.roomID==id || link.connected?.displayName == id || link.members[id] != nil}
     var messages:[Message]{link.logs[id]?.messages ?? []}
     var body: some View {
         VStack(spacing:0){
@@ -135,10 +135,10 @@ struct Chat:View {
                             HStack {
                                 if m.mine {Spacer(minLength:40)}
                                 VStack(alignment:.trailing,spacing:4){
-                                    Text(m.body).textSelection(.enabled).frame(minWidth:55,alignment:.leading)
+                                    MediaBubble(chat:id,message:m,online:online)
                                     HStack(spacing:5){
                                         Text(m.date,style:.time)
-                                        if m.mine {Image(systemName:m.delivered ? "checkmark.circle.fill":"clock")}
+                                        if let waiting=m.waiting,!waiting.isEmpty {Text("Ждём: "+String(waiting.count))};if m.mine {Image(systemName:m.delivered ? "checkmark.circle.fill":"clock")}
                                     }.font(.caption2).opacity(0.75)
                                 }.padding(12).foregroundStyle(m.mine ? ink:Color.white)
                                 .background(m.mine ? mintInk:Color.clear,in:RoundedRectangle(cornerRadius:19))
@@ -164,7 +164,9 @@ struct Chat:View {
             if online {
                 if !link.warning.isEmpty {Text(link.warning).foregroundStyle(.orange).font(.caption)}
                 if draft.count>2000 {Text("До 2000 символов").foregroundStyle(.orange)}
+                FlightBar(id:id)
                 HStack(alignment:.bottom){
+                    Toolbox(id:id)
                     TextField("Сообщение",text:$draft).padding(14).crystal()
                     Button{if link.send(draft,to:id){draft=""}}label:{Image(systemName:"arrow.up.circle.fill").font(.system(size:42))}
                         .disabled(draft.count>2000 || draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
@@ -174,7 +176,7 @@ struct Chat:View {
             } else {Text("Нет соединения · история на iPhone").font(.footnote).foregroundStyle(.secondary).padding()}
         }.onAppear{link.unread.remove(id)}.background(Lagoon()).navigationBarTitleDisplayMode(.inline)
         .toolbar{
-            ToolbarItem(placement:.principal){VStack{Text(link.logs[id]?.name ?? "").bold();Text(online ? (link.radioPeers>0 ? "Bluetooth · готов":"Ожидание Bluetooth"):"Не в сети").font(.caption).foregroundStyle(online ? mintInk:Color.gray)}}
+            ToolbarItem(placement:.principal){VStack{Text(link.logs[id]?.name ?? "").bold().lineLimit(1);Text(online ? (link.radioPeers>0 ? "Bluetooth · готов":"Ожидание Bluetooth"):"Не в сети").font(.caption).foregroundStyle(online ? mintInk:Color.gray)}}
             ToolbarItem(placement:.navigationBarTrailing){if link.connected?.displayName == id {Button{link.leave()}label:{Image(systemName:"xmark.circle").foregroundStyle(.red)}}}
         }
     }
@@ -190,6 +192,7 @@ struct RelayPanel:View {
                 Label("Цепочка включена",systemImage:"point.3.connected.trianglepath.dotted").foregroundStyle(mintInk)
                 Text("Мой код · "+Identity.label(relay.key.pub)).font(.caption.monospaced())
                 Text("Соседей: "+String(link.neighbors)+" · Передано пакетов: "+String(link.forwarded)).font(.caption)
+                Button{link.openRoom()}label:{Label("Общий чат · "+String(link.members.count+1),systemImage:"person.3.fill")}
                 if link.members.isEmpty {ProgressView("Ищем участников…")}
                 ForEach(link.members.values.sorted(by:{$0.name<$1.name})){m in
                     Button{link.openMesh(m)}label:{
