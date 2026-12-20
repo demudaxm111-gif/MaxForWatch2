@@ -168,7 +168,7 @@ struct Chat:View {
         }.onAppear{link.unread.remove(id)}.background(Lagoon()).navigationBarTitleDisplayMode(.inline)
         .toolbar{
             ToolbarItem(placement:.principal){VStack{Text(link.logs[id]?.name ?? "").bold();Text(online ? (link.radioPeers>0 ? "Bluetooth · готов":"Ожидание Bluetooth"):"Не в сети").font(.caption).foregroundStyle(online ? mintInk:Color.gray)}}
-            if link.connected?.displayName == id {ToolbarItem(placement:.navigationBarTrailing){Button{link.leave()}label:{Image(systemName:"phone.down.fill").foregroundStyle(.red)}}}
+            ToolbarItem(placement:.navigationBarTrailing){if link.connected?.displayName == id {Button{link.leave()}label:{Image(systemName:"phone.down.fill").foregroundStyle(.red)}}}
         }
     }
 }
@@ -189,7 +189,7 @@ struct RelayPanel:View {
                         HStack{
                             Avatar(name:m.name)
                             VStack(alignment:.leading){
-                                Text(m.name).foregroundStyle(.white).bold()
+                                Text(m.name).bold().foregroundStyle(.white)
                                 Text(m.tag).font(.caption.monospaced())
                                 Text(m.hops==0 ? "Напрямую":"Через устройств: "+String(m.hops)).font(.caption).foregroundStyle(.secondary)
                             }
