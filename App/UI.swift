@@ -125,13 +125,7 @@ struct Chat:View {
     @State private var draft=""
     var online:Bool {link.relay?.roomID==id || link.connected?.displayName == id || link.members[id] != nil}
     var messages:[Message]{link.logs[id]?.messages ?? []}
-    var body: some View {
-        VStack(spacing:0){
-            ScrollViewReader{ proxy in
-                ScrollView {
-                    LazyVStack(spacing:9) {
-                        if messages.isEmpty {Text("Начните разговор").foregroundStyle(.secondary).padding(.top,40)}
-                        ForEach(messages){ m in
+    private func bubble(_ m:Message)->some View {
                             HStack {
                                 if m.mine {Spacer(minLength:40)}
                                 VStack(alignment:.trailing,spacing:4){
@@ -148,7 +142,16 @@ struct Chat:View {
                                     if online && m.mine && !m.delivered {Button("Повторить"){_ = link.send(m.body,to:id,retry:m.id)}}
                                 }
                                 if !m.mine {Spacer(minLength:40)}
-                            }.id(m.id)
+                            }
+    }
+    var body: some View {
+        VStack(spacing:0){
+            ScrollViewReader{ proxy in
+                ScrollView {
+                    LazyVStack(spacing:9) {
+                        if messages.isEmpty {Text("Начните разговор").foregroundStyle(.secondary).padding(.top,40)}
+                        ForEach(messages){ m in
+                            bubble(m).id(m.id)
                         }
                         Color.clear.frame(height:1).id("end")
                     }.padding()
