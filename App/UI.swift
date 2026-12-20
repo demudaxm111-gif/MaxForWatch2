@@ -175,7 +175,7 @@ struct Chat:View {
         }.onAppear{link.unread.remove(id)}.background(Lagoon()).navigationBarTitleDisplayMode(.inline)
         .toolbar{
             ToolbarItem(placement:.principal){VStack{Text(link.logs[id]?.name ?? "").bold();Text(online ? (link.radioPeers>0 ? "Bluetooth · готов":"Ожидание Bluetooth"):"Не в сети").font(.caption).foregroundStyle(online ? mintInk:Color.gray)}}
-            ToolbarItem(placement:.navigationBarTrailing){if link.connected?.displayName == id {Button{link.leave()}label:{Image(systemName:"link.badge.minus").foregroundStyle(.red)}}}
+            ToolbarItem(placement:.navigationBarTrailing){if link.connected?.displayName == id {Button{link.leave()}label:{Image(systemName:"xmark.circle").foregroundStyle(.red)}}}
         }
     }
 }

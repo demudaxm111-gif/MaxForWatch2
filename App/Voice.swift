@@ -38,7 +38,7 @@ final class VoiceIO {
     private var token:NSObjectProtocol?
     func start(onStop:@escaping()->Void,send:@escaping(Data)->Void)throws {
         let session=AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord,mode:.voiceChat,options:[.allowBluetooth])
+        try session.setCategory(.playAndRecord,mode:.voiceChat,options:[.allowBluetoothHFP])
         try session.setPreferredIOBufferDuration(0.02)
         try session.setActive(true)
         let input=engine.inputNode

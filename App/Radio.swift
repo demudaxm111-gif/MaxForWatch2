@@ -109,19 +109,18 @@ final class Radio:NSObject,CBCentralManagerDelegate,CBPeripheralManagerDelegate,
     }
     func peripheralManager(_ m:CBPeripheralManager,didReceiveWrite requests:[CBATTRequest]){
         guard let first=requests.first else{return}
-        if first.characteristic.uuid==voiceID {
-            guard !stopped,let audio else{return}
-            for r in requests where r.characteristic.uuid==voiceID {
-                guard let d=r.value,d.count==VoiceFrame.size+28,
+        guard !stopped,requests.allSatisfy({($0.characteristic.uuid==channel || $0.characteristic.uuid==voiceID) && $0.value != nil && $0.offset==0}) else{
+            m.respond(to:first,withResult:.requestNotSupported);return
+        }
+        m.respond(to:first,withResult:.success)
+        for r in requests {
+            if r.characteristic.uuid==voiceID {
+                guard let audio,let d=r.value,d.count==VoiceFrame.size+28,
                       let box=try? ChaChaPoly.SealedBox(combined:d),
                       let clear=try? ChaChaPoly.open(box,using:key,authenticating:Data("speech".utf8)) else{continue}
                 audio(clear)
+                continue
             }
-            return
-        }
-        guard !stopped, requests.allSatisfy({$0.characteristic.uuid==channel && $0.value != nil && $0.offset==0}) else{m.respond(to:first,withResult:.requestNotSupported);return}
-        m.respond(to:first,withResult:.success)
-        for r in requests {
             let id=r.central.identifier
             if inbox.count>=16 && inbox[id]==nil {inbox.removeAll()}
             guard let v=r.value,let data=inbox[id,default:Fragments()].add(v),
