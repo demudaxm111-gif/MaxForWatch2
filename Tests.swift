@@ -142,3 +142,47 @@ grid.moves=[0,0];precondition(!grid.valid)
 var sticks=RoundState(kind:.sticks);sticks.moves=Array(repeating:3,count:7)
 precondition(sticks.valid && sticks.won && !sticks.can(1))
 print("PASS: media packets, old chats, room receipts, grid and sticks")
+
+for _ in 0..<150 {
+    let board=Fleet.generate()
+    precondition(board.count==6 && Set(board).count==6 && board.allSatisfy{(0...35).contains($0)})
+}
+var sea=RoundState(kind:.sea)
+var matchLog=ThreadLog(id:"test",name:"B")
+func advanceBattle(_ g:RoundState,_ own:Bool){
+    let m=Packet(id:UUID(),body:g.title,ack:false,extra:.game(g))
+    precondition(matchLog.accepts(m,mine:own))
+    matchLog.messages.append(Message(id:m.id,body:m.body,mine:own,extra:m.extra))
+}
+advanceBattle(sea,false)
+for i in 0..<11 {
+    let own=i%2==0
+    precondition(sea.can(i))
+    sea.moves.append(i)
+    advanceBattle(sea,own)
+    precondition(sea.pendingShot && !sea.can(1))
+    sea.moves.append(own ? 37:36)
+    advanceBattle(sea,!own)
+    if i==1 {precondition(!sea.can(0))}
+}
+precondition(sea.won && sea.over && sea.seaHits(0)==6 && !sea.can(14))
+var four=RoundState(kind:.four)
+for col in [0,1,0,1,0,1,0] {
+    let tile=four.landing(col)!
+    precondition(four.can(tile));four.moves.append(tile)
+}
+precondition(four.valid && four.won && !four.can(37))
+four.moves=[0];precondition(!four.valid)
+four.moves=[35,36,37,38,39,40,41]
+precondition(four.valid && !four.won)
+let voices=(0..<6).map{_ in SpeechBuffer()}
+for i in 0..<6 {
+    for f in captured.prefix(12) { voices[i].enqueue(f) }
+    var pcm=[Float](repeating:0,count:1600)
+    pcm.withUnsafeMutableBufferPointer{voices[i].render($0.baseAddress!,$0.count)}
+    precondition(voices[i].received==12 && voices[i].underruns==0)
+}
+voices[0].clear()
+precondition(voices[0].received==0 && voices[1].received==12)
+print("PASS: sea battle, fleet, turn ownership, four in a row and six independent audio queues")
+

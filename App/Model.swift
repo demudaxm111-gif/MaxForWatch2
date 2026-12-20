@@ -119,38 +119,114 @@ struct Fragments {
     }
 }
 
-enum FunKind:String,Codable {case grid,sticks}
+enum FunKind:String,Codable {case grid,sticks,sea,four}
+struct Fleet {
+    static func generate()->[Int] {
+        var occupied=Set<Int>()
+        for size in [3,2,1] {
+            var choices=[[Int]]()
+            for cell in 0..<36 {
+                for step in [1,6] {
+                    let end=cell+(size-1)*step
+                    if end>=36 || (step==1 && end/6 != cell/6) {continue}
+                    let ship=(0..<size).map{cell+$0*step}
+                    if !ship.contains(where:{ a in occupied.contains(where:{b in abs(a/6-b/6)<=1 && abs(a%6-b%6)<=1}) }) {choices.append(ship)}
+                }
+            }
+            guard let ship=choices.randomElement() else{return [0,1,2,18,19,35]}
+            occupied.formUnion(ship)
+        }
+        return occupied.sorted()
+    }
+    static func cells(_ match:UUID)->[Int] {
+        let k="ships-"+match.uuidString
+        if let result=UserDefaults.standard.array(forKey:k) as? [Int],result.count==6 {return result}
+        let result=generate();UserDefaults.standard.set(result,forKey:k);return result
+    }
+}
 struct RoundState:Codable {
     var match=UUID()
     let kind:FunKind
     var moves=[Int]()
-    var title:String {kind == .grid ? "Крестики-нолики":"21 палочка"}
+    var title:String {
+        switch kind {
+        case .sticks:return "21 палочка"
+        case .grid:return "Крестики-нолики"
+        case .four:return "Четыре в ряд"
+        case .sea:return "Морской бой"
+        }
+    }
     var left:Int {21-moves.reduce(0,+)}
     func mark(_ n:Int)->String {
         guard let i=moves.firstIndex(of:n) else{return ""}
         return i%2==0 ? "X":"O"
     }
-    var won:Bool {
-        if kind == .sticks {return left==0}
-        for row in [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]] {
-            let a=mark(row[0])
-            if !a.isEmpty && a==mark(row[1]) && a==mark(row[2]) {return true}
-        }
-        return false
+    var pendingShot:Bool {kind == .sea && moves.count%2==1}
+    func seaHits(_ player:Int)->Int {
+        stride(from:player*2+1,to:moves.count,by:4).filter{moves[$0]==37}.count
     }
-    var over:Bool {won || (kind == .grid && moves.count==9)}
+    func shot(_ cell:Int,by player:Int)->Int? {
+        for i in stride(from:player*2,to:moves.count,by:4) where moves[i]==cell {
+            return i+1<moves.count ? moves[i+1]:38
+        }
+        return nil
+    }
+    func landing(_ col:Int)->Int? {
+        guard (0..<7).contains(col) else{return nil}
+        for row in (0..<6).reversed() where !moves.contains(row*7+col){return row*7+col}
+        return nil
+    }
+    var won:Bool {
+        switch kind {
+        case .sticks:return left==0
+        case .sea:return seaHits(0)==6 || seaHits(1)==6
+        case .four:
+            guard let last=moves.last else{return false}
+            let piece=mark(last)
+            for (dx,dy) in [(1,0),(0,1),(1,1),(1,-1)] {
+                var count=1
+                for dir in [-1,1] {
+                    for k in 1...3 {
+                        let x=last%7+dx*k*dir,y=last/7+dy*k*dir
+                        guard (0..<7).contains(x),(0..<6).contains(y),mark(7*y+x)==piece else{break}
+                        count+=1
+                    }
+                }
+                if count>=4 {return true}
+            }
+            return false
+        case .grid:
+            for row in [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]] {
+                let a=mark(row[0])
+                if !a.isEmpty && a==mark(row[1]) && a==mark(row[2]) {return true}
+            }
+            return false
+        }
+    }
+    var over:Bool {won || (kind == .grid && moves.count==9) || (kind == .four && moves.count==42)}
     func can(_ v:Int)->Bool {
         if over {return false}
-        if kind == .sticks {return (1...3).contains(v) && v<=left}
-        return (0...8).contains(v) && !moves.contains(v)
+        switch kind {
+        case .sticks:return (1...3).contains(v) && v<=left
+        case .grid:return (0...8).contains(v) && !moves.contains(v)
+        case .four:return (0..<42).contains(v) && landing(v%7)==v
+        case .sea:
+            if pendingShot {return v==36 || v==37}
+            return (0..<36).contains(v) && shot(v,by:(moves.count/2)%2)==nil
+        }
     }
     var valid:Bool {
-        guard moves.count<=21 else{return false}
+        guard moves.count<=144 else{return false}
         var g=RoundState(kind:kind)
         for v in moves {guard g.can(v) else{return false};g.moves.append(v)}
         return true
     }
+    func nextIsMine(lastMine:Bool)->Bool {
+        if kind == .sea && !moves.isEmpty && !pendingShot {return lastMine}
+        return !lastMine
+    }
 }
+
 enum Extra:Codable {
     case photo(Data),voice(Data),place(Double,Double),game(RoundState)
     var valid:Bool {
@@ -176,7 +252,7 @@ extension ThreadLog {
         guard game.valid else{return false}
         for old in messages.reversed() {
             if case .game(let g)?=old.extra,g.match==game.match {
-                return old.mine != mine && g.kind==game.kind && game.moves.count==g.moves.count+1 && game.moves.starts(with:g.moves)
+                return g.nextIsMine(lastMine:old.mine)==mine && g.kind==game.kind && game.moves.count==g.moves.count+1 && game.moves.starts(with:g.moves)
             }
         }
         return game.moves.isEmpty

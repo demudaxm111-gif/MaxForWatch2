@@ -33,11 +33,12 @@ final class Capture {
 final class VoiceIO {
     private let engine=AVAudioEngine()
     let playback=SpeechBuffer()
+    let channels=(0..<6).map{_ in SpeechBuffer()}
     private let format=AVAudioFormat(standardFormatWithSampleRate:8000,channels:1)!
     private var tapped=false
 
     private var token:NSObjectProtocol?
-    func start(onStop:@escaping()->Void,send:@escaping(Data)->Void)throws {
+    func start(group:Bool=false,onStop:@escaping()->Void,send:@escaping(Data)->Void)throws {
         let session=AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord,mode:.voiceChat,options:[.allowBluetoothHFP])
         try session.setPreferredIOBufferDuration(0.02)
@@ -46,7 +47,7 @@ final class VoiceIO {
         try input.setVoiceProcessingEnabled(true)
         let source=input.outputFormat(forBus:0)
         guard source.channelCount>0,source.sampleRate>0,let capture=Capture(source,format) else {throw NSError(domain:"Voice",code:1)}
-        let buffer=playback
+        for buffer in (group ? channels:[playback]) {
         let player=AVAudioSourceNode(format:format){_,_,frames,list in
             let outputs=UnsafeMutableAudioBufferListPointer(list)
             guard let first=outputs.first,let bytes=first.mData,Int(first.mDataByteSize)>=Int(frames)*4 else{return -50}
@@ -55,6 +56,8 @@ final class VoiceIO {
         }
         engine.attach(player)
         engine.connect(player,to:engine.mainMixerNode,format:format)
+        if group {player.volume=0.65}
+        }
         input.installTap(onBus:0,bufferSize:AVAudioFrameCount(source.sampleRate*0.02),format:source){ buffer,_ in
             capture.convert(buffer){ frame in
                 let t=ProcessInfo.processInfo.systemUptime
@@ -176,7 +179,8 @@ extension Link {
     }
     func finishCall(_ reason:String="",notify:Bool=true){
         guard currentCall != .idle else{return}
-        if notify {_=control(.hangup,callID)}
+        if inRoom {relay?.presence(false);inRoom=false}
+        else if notify {_=control(.hangup,callID)}
         clearRing()
         recentCalls.append(callID);if recentCalls.count>32 {recentCalls.removeFirst()}
         callTimer?.invalidate();callTimer=nil;callID=UUID();currentCall = .idle

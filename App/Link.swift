@@ -15,6 +15,9 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
     var recentCalls=[UUID]()
     var sound:VoiceIO?
     var callTimer:Timer?
+    @Published var boardID:UUID?
+    @Published var inRoom=false
+    @Published var people=[String]()
     @Published var relay:Relay?
     @Published var members=[String:Member]()
     @Published var unread=Set<String>()
@@ -27,7 +30,8 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
         relay=r;r.begin()
     }
     func endRelay(){
-        relay?.stop();relay=nil;members=[:];neighbors=0;forwarded=0
+        if inRoom {finishCall()}
+        people=[];relay?.stop();relay=nil;members=[:];neighbors=0;forwarded=0
     }
     func openMesh(_ m:Member){
         var log=logs[m.id] ?? ThreadLog(id:m.id,name:m.name)
@@ -59,6 +63,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
         log.receive(packet)
         if save(log) && !packet.ack {
             if fresh {Alerts.shared.post(p.displayName,packet)}
+            if case .game(let g)?=packet.extra,g.pendingShot {autoShot(p.displayName)}
             let ack=Packet(id:packet.id,body:"",ack:true)
             if viaRadio,let d=try? JSONEncoder().encode(ack),radio?.send(d)==true {return}
             transmit(ack,p)
@@ -206,6 +211,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
             if group {log.messages[log.messages.count-1].author=sender+" · "+String(Identity.label(key).prefix(4))}
             guard save(log) else{return}
             Alerts.shared.post(dialog,p)
+            if case .game(let g)?=p.extra,g.pendingShot {autoShot(dialog)}
         }
         _=r.send(Packet(id:p.id,body:"",ack:true,group:p.group),to:key)
     }
@@ -306,6 +312,7 @@ final class Relay: NSObject, MCNearbyServiceAdvertiserDelegate,MCNearbyServiceBr
     var group:String {Identity.label(room)}
     var ad:MCNearbyServiceAdvertiser?
     var scan:MCNearbyServiceBrowser?
+    var talkers=[MCPeerID:TalkMember]()
     var links=[MCPeerID:MCSession]()
     var known=Set<MCPeerID>()
     var timer:Timer?
@@ -337,6 +344,7 @@ final class Relay: NSObject, MCNearbyServiceAdvertiserDelegate,MCNearbyServiceBr
     }
     func tick(){
         guard let owner else{return}
+        expireTalkers()
         owner.members=owner.members.filter{Date().timeIntervalSince($0.value.last)<32}
         for p in known {dial(p)}
         hello()
@@ -378,7 +386,7 @@ final class Relay: NSObject, MCNearbyServiceAdvertiserDelegate,MCNearbyServiceBr
     func session(_ s:MCSession,peer p:MCPeerID,didChange state:MCSessionState){
         DispatchQueue.main.async {
             guard self.links[p] === s else{return}
-            if state == .notConnected {self.links[p]=nil}
+            if state == .notConnected {self.links[p]=nil;self.removeTalker(p)}
             self.owner?.neighbors=self.links.values.filter{!$0.connectedPeers.isEmpty}.count
             if state == .connected { self.hello() }
             if self.owner?.neighbors==0 && self.owner?.radioPeers==0 {self.owner?.members=[:]}
@@ -402,7 +410,9 @@ final class Relay: NSObject, MCNearbyServiceAdvertiserDelegate,MCNearbyServiceBr
     }
     func session(_ s:MCSession,didReceive data:Data,fromPeer p:MCPeerID){
         DispatchQueue.main.async {
-            if self.links[p] === s {self.process(data,source:s)}
+            if self.links[p] === s {
+                if data.first==0xA6 {self.receiveTalk(data,from:p)} else {self.process(data,source:s)}
+            }
         }
     }
     func process(_ data:Data,source s:MCSession?){

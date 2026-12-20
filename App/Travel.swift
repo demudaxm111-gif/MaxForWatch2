@@ -200,6 +200,8 @@ private struct SendPanel:View {
                         }
                     case .games:
                         Text("Первый ход делает получатель. Ходы сохраняются в чате.")
+                        Button("Морской бой · 6 × 6"){post(.game(RoundState(kind:.sea)))}
+                        Button("Четыре в ряд"){post(.game(RoundState(kind:.four)))}
                         Button("Крестики-нолики"){post(.game(RoundState(kind:.grid)))}
                         Button("21 палочка"){post(.game(RoundState(kind:.sticks)))}
                     case .flight:
@@ -297,7 +299,10 @@ private struct GameCard:View {
     var body:some View {
         VStack(alignment:.leading,spacing:7){
             Text(game.title).font(.headline)
-            if latest {
+            if game.kind == .sea || game.kind == .four {
+                BoardCard(chat:chat,match:game.match)
+                if latest {Text(game.over ? "Партия завершена" : game.pendingShot ? "Выстрел" : game.nextIsMine(lastMine:message.mine) ? "Твой ход" : "Ход соперника").font(.caption)}
+            } else if latest {
                 if game.kind == .grid {
                     LazyVGrid(columns:Array(repeating:GridItem(.fixed(42)),count:3),spacing:5){
                         ForEach(0..<9,id:\.self){i in
@@ -315,7 +320,7 @@ private struct GameCard:View {
                 }
                 Text(game.won ? (message.mine ? "Победа!":"Победил соперник") : game.over ? "Ничья" : message.mine ? "Ход соперника" : online ? "Твой ход":"Ждём связи").font(.caption.bold())
             } else {Text("Ход №"+String(game.moves.count)).font(.caption)}
-        }.frame(maxWidth:180,alignment:.leading).tint(message.mine ? ink:mintInk).disabled(message.mine || !online)
+        }.frame(maxWidth:180,alignment:.leading).tint(message.mine ? ink:mintInk).disabled((game.kind == .grid || game.kind == .sticks) && (message.mine || !online))
     }
 }
 

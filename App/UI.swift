@@ -158,6 +158,13 @@ struct Chat:View {
                 }.onAppear{DispatchQueue.main.async{proxy.scrollTo("end",anchor:.bottom)}}
                 .onChange(of:messages.count){_ in withAnimation{proxy.scrollTo("end",anchor:.bottom)}}
             }
+            if link.relay?.roomID==id {
+                Button{link.joinConference()}label:{
+                    Label(link.people.isEmpty ? "Начать общий звонок":"Войти в звонок · "+String(link.people.count),systemImage:"phone.fill")
+                        .font(.subheadline.bold()).padding(12).frame(maxWidth:.infinity).crystal()
+                }.disabled(link.neighbors==0).padding(.horizontal)
+                Text(link.neighbors==0 ? "Нужна прямая связь с участниками":"Микрофон включится при входе · Только ближайшие участники").font(.caption2).foregroundColor(.secondary)
+            }
             if link.connected?.displayName == id {
                 Button{link.dialVoice()}label:{
                     Label(link.radio?.hasVoice==true ? "Позвонить по Bluetooth":"Для звонка нужен Bluetooth и версия 1.4",systemImage:"phone.fill")
@@ -177,6 +184,8 @@ struct Chat:View {
             } else if let peer=link.peers.keys.first(where:{$0.displayName==id}),link.connected==nil {
                 Button(link.pending==nil ? "Подключиться":"Ждём ответа…"){link.invite(peer)}.disabled(link.pending != nil).padding()
             } else {Text("Нет соединения · история на iPhone").font(.footnote).foregroundStyle(.secondary).padding()}
+        }.fullScreenCover(isPresented:Binding(get:{link.boardID != nil},set:{if !$0 {link.boardID=nil}})){
+            if let match=link.boardID {BoardScreen(chat:id,match:match).environmentObject(link)}
         }.onAppear{link.unread.remove(id)}.background(Lagoon()).navigationBarTitleDisplayMode(.inline)
         .toolbar{
             ToolbarItem(placement:.principal){VStack{Text(link.logs[id]?.name ?? "").bold().lineLimit(1);Text(online ? (link.radioPeers>0 ? "Bluetooth · готов":"Ожидание Bluetooth"):"Не в сети").font(.caption).foregroundStyle(online ? mintInk:Color.gray)}}
@@ -196,6 +205,7 @@ struct RelayPanel:View {
                 Text("Мой код · "+Identity.label(relay.key.pub)).font(.caption.monospaced())
                 Text("Соседей: "+String(link.neighbors)+" · Передано пакетов: "+String(link.forwarded)).font(.caption)
                 Button{link.openRoom()}label:{Label("Общий чат · "+String(link.members.count+1),systemImage:"person.3.fill")}
+                if !link.people.isEmpty {Text("Сейчас в звонке: "+link.people.joined(separator:", ")).foregroundColor(mintInk)}
                 if link.members.isEmpty {ProgressView("Ищем участников…")}
                 ForEach(link.members.values.sorted(by:{$0.name<$1.name})){m in
                     Button{link.openMesh(m)}label:{
@@ -285,13 +295,18 @@ struct CallPanel:View {
         ZStack {
             Lagoon()
             VStack(spacing:16) {
-                Label("BLUETOOTH",systemImage:"waveform").font(.caption.bold()).foregroundStyle(mintInk).padding(14).crystal()
+                Label(link.inRoom ? "ГРУППА":"BLUETOOTH",systemImage:"waveform").font(.caption.bold()).foregroundStyle(mintInk).padding(14).crystal()
                 Spacer()
+                if link.inRoom {
+                    Image(systemName:"person.3.fill").font(.system(size:42)).foregroundColor(mintInk)
+                    Text(link.people.isEmpty ? "Ждём участников…":link.people.joined(separator:" · ")).font(.headline).multilineTextAlignment(.center).lineLimit(4)
+                } else {
                 Text(String(link.caller.prefix(1)).uppercased()).font(.system(size:62,weight:.medium,design:.rounded))
                     .frame(width:138,height:138).crystal(69)
+                }
                 Text(link.caller).font(.largeTitle.bold()).lineLimit(2)
                 Text(title).font(.title2.monospacedDigit()).foregroundColor(mintInk)
-                if link.currentCall == .live {Text(link.voiceStatus).font(.caption.monospacedDigit()).foregroundColor(.secondary)}
+                if link.currentCall == .live {Text(link.inRoom ? "В разговоре: "+String(link.people.count+1):link.voiceStatus).font(.caption.monospacedDigit()).foregroundColor(.secondary)}
                 Spacer()
                 HStack(spacing:23) {
                     if link.currentCall == .ringing {key("phone.fill","Принять",.green){link.answerVoice()}}

@@ -88,6 +88,11 @@ final class SpeechBuffer {
         available+=1
         tail=sample
     }
+    func clear(){
+        lock.lock();defer{lock.unlock()}
+        head=0;available=0;started=false;last=nil;tail=0;fade=0
+        received=0;missing=0;underruns=0
+    }
     func enqueue(_ frame:VoiceFrame){
         guard let pcm=SpeechCodec.decode(frame.audio) else{return}
         lock.lock();defer{lock.unlock()}
