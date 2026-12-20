@@ -186,3 +186,34 @@ voices[0].clear()
 precondition(voices[0].received==0 && voices[1].received==12)
 print("PASS: sea battle, fleet, turn ownership, four in a row and six independent audio queues")
 
+
+func check17(){
+    for n in 2...6 {
+        var g=Party(kind:.cards,names:(1...n).map{String($0)})
+        g.start()
+        precondition(Set(g.deck+g.hands.flatMap{$0}).count==36 && g.view(1).hands[0].isEmpty && g.view(1).deck.isEmpty && g.view(1).sane)
+        let i=g.turn,j=g.defender
+        g.apply(PlayAction("card",g.hands[i][0]),i)
+        precondition(g.stage=="defend")
+        g.apply(PlayAction("take"),j)
+        precondition(g.hands[j].count==7)
+    }
+    let names=["A","B"]
+    var m=Party(kind:.mafia,names:names+["C","D"])
+    m.start()
+    precondition(m.view(1).roles.filter{!$0.isEmpty}.count==1)
+    let bad=m.roles.firstIndex(of:"Мафия")!,doc=m.roles.firstIndex(of:"Доктор")!
+    m.apply(PlayAction("vote",doc),bad);m.apply(PlayAction("vote",doc),doc)
+    precondition(m.stage=="day" && m.dead.isEmpty)
+    var s=Party(kind:.sketch,names:names);s.start()
+    precondition(s.view(1).word.isEmpty)
+    s.apply(PlayAction("message",0,s.word),1);precondition(s.score[1]==2)
+    var p=Party(kind:.pool,names:names);p.start()
+    p.apply(PlayAction("shot",0,points:[99]),0)
+    precondition(p.stage=="rolling")
+    var r=Party(kind:.race,names:names);r.start()
+    for _ in 0..<650 {p.clock();r.clock()}
+    precondition(p.round==2 && r.stage=="end")
+    print("PASS: Ryadom 1.7 five game engines and filtered player views")
+}
+check17()

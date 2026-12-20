@@ -19,12 +19,12 @@ private func compressed(_ image:UIImage)->Data? {
     }
     return nil
 }
-private func photo(_ data:Data)->UIImage? {
+func photo(_ data:Data)->UIImage? {
     guard let src=CGImageSourceCreateWithData(data as CFData,nil),
           let cg=CGImageSourceCreateThumbnailAtIndex(src,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:1000] as CFDictionary) else{return nil}
     return UIImage(cgImage:cg)
 }
-private struct Picker:UIViewControllerRepresentable {
+struct GalleryPicker:UIViewControllerRepresentable {
     let done:(UIImage?)->Void
     class Handler:NSObject,PHPickerViewControllerDelegate {
         let done:(UIImage?)->Void
@@ -215,7 +215,7 @@ private struct SendPanel:View {
             }.navigationTitle(tool.rawValue).navigationBarTitleDisplayMode(.inline)
             .toolbar{ToolbarItem(placement:.cancellationAction){Button("Закрыть"){dismiss()}}}
         }.navigationViewStyle(.stack)
-        .sheet(isPresented:$picker){Picker{ img in
+        .sheet(isPresented:$picker){GalleryPicker{ img in
             picker=false
             if let img {image=compressed(img);error=image==nil ? "Не удалось сжать фото":""}
         }}

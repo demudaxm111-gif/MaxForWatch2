@@ -154,6 +154,7 @@ extension Link {
         callTimer=Timer.scheduledTimer(withTimeInterval:1,repeats:true){ [weak self] _ in
             guard let self,self.callID==id else{return}
             self.seconds+=1
+            if ProcessInfo.processInfo.systemUptime-self.lastPicture>2,self.theirImage != nil {self.theirImage=nil}
             if let b=self.sound?.playback {
                 let total=b.received+b.missing
                 if total>0 {
@@ -178,6 +179,7 @@ extension Link {
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers:[callID.uuidString])
     }
     func finishCall(_ reason:String="",notify:Bool=true){
+        if !inRoom {stopCamera();theirImage=nil}
         guard currentCall != .idle else{return}
         if inRoom {relay?.presence(false);inRoom=false}
         else if notify {_=control(.hangup,callID)}

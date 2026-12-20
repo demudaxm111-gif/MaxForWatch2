@@ -37,7 +37,7 @@ struct Home: View {
                 } else {
                     Section {
                         HStack {
-                            Avatar(name:link.name)
+                            BadgeFace(name:link.name,persona:link.myProfile)
                             VStack(alignment:.leading){
                                 Text(link.name).bold()
                                 Text(link.relay==nil ? "Мой код · "+link.tag : "Режим цепочки").font(.caption.monospaced()).foregroundStyle(.secondary)
@@ -45,6 +45,8 @@ struct Home: View {
                             Spacer()
                             Button{nick=link.name;editing=true;link.stop()}label:{Image(systemName:"pencil")}.buttonStyle(.borderless)
                         }
+                        PersonalButton()
+                        if let invitation=link.offer {PartyButton(chat:invitation.chat)}
                         if link.relay == nil { Toggle("Видимость рядом",isOn:Binding(get:{link.active},set:{ on in if on {link.start(link.name)} else {link.stop()} })) }
                     }.listRowBackground(Rectangle().fill(.ultraThinMaterial))
                     if link.connected != nil || link.relay != nil {
@@ -88,9 +90,10 @@ struct Home: View {
                         ForEach(link.logs.values.sorted(by:{($0.messages.last?.date ?? .distantPast) > ($1.messages.last?.date ?? .distantPast)})){log in
                             Button{link.path=[log.id]}label:{
                                 HStack {
-                                    Avatar(name:log.name)
+                                    BadgeFace(name:log.name,persona:link.profiles[log.id])
                                     VStack(alignment:.leading){
                                         Text((link.unread.contains(log.id) ? "● " : "")+log.name+(log.id.hasPrefix("mesh:") ? " · Цепочка" : "")).font(.headline)
+                                        if let status=link.profiles[log.id]?.status,!status.isEmpty {Text(status).font(.caption).lineLimit(1)}
                                         Text(log.messages.last?.body ?? "Новый чат").lineLimit(1).font(.subheadline).foregroundStyle(.secondary)
                                     }
                                 }
@@ -106,6 +109,7 @@ struct Home: View {
                 } label:{EmptyView()}.hidden()
             )
         }.navigationViewStyle(.stack)
+        .fullScreenCover(isPresented:$link.showParty){PartyScreen().environmentObject(link)}
         .fullScreenCover(isPresented:Binding(get:{link.currentCall != .idle},set:{_ in})){CallPanel().environmentObject(link)}
         .alert("Запрос на общение",isPresented:$link.incoming){
             Button("Принять"){link.accept()}
@@ -174,6 +178,7 @@ struct Chat:View {
             if online {
                 if !link.warning.isEmpty {Text(link.warning).foregroundStyle(.orange).font(.caption)}
                 if draft.count>2000 {Text("До 2000 символов").foregroundStyle(.orange)}
+                PartyButton(chat:id)
                 FlightBar(id:id)
                 HStack(alignment:.bottom){
                     Toolbox(id:id)
@@ -186,7 +191,7 @@ struct Chat:View {
             } else {Text("Нет соединения · история на iPhone").font(.footnote).foregroundStyle(.secondary).padding()}
         }.fullScreenCover(isPresented:Binding(get:{link.boardID != nil},set:{if !$0 {link.boardID=nil}})){
             if let match=link.boardID {BoardScreen(chat:id,match:match).environmentObject(link)}
-        }.onAppear{link.unread.remove(id)}.background(Lagoon()).navigationBarTitleDisplayMode(.inline)
+        }.onAppear{link.unread.remove(id)}.background(Backdrop()).navigationBarTitleDisplayMode(.inline)
         .toolbar{
             ToolbarItem(placement:.principal){VStack{Text(link.logs[id]?.name ?? "").bold().lineLimit(1);Text(online ? (link.radioPeers>0 ? "Bluetooth · готов":"Ожидание Bluetooth"):"Не в сети").font(.caption).foregroundStyle(online ? mintInk:Color.gray)}}
             ToolbarItem(placement:.navigationBarTrailing){if link.connected?.displayName == id {Button{link.leave()}label:{Image(systemName:"xmark.circle").foregroundStyle(.red)}}}
@@ -210,9 +215,10 @@ struct RelayPanel:View {
                 ForEach(link.members.values.sorted(by:{$0.name<$1.name})){m in
                     Button{link.openMesh(m)}label:{
                         HStack{
-                            Avatar(name:m.name)
+                            BadgeFace(name:m.name,persona:link.profiles[m.id])
                             VStack(alignment:.leading){
                                 Text(m.name).bold().foregroundStyle(.white)
+                                if let status=link.profiles[m.id]?.status,!status.isEmpty {Text(status).font(.caption)}
                                 Text(m.tag).font(.caption.monospaced())
                                 Text(m.hops==0 ? "Напрямую":"Через устройств: "+String(m.hops)).font(.caption).foregroundStyle(.secondary)
                             }
@@ -294,13 +300,13 @@ struct CallPanel:View {
     var body:some View {
         ZStack {
             Lagoon()
-            VStack(spacing:16) {
+            ScrollView { VStack(spacing:12) {
                 Label(link.inRoom ? "ГРУППА":"BLUETOOTH",systemImage:"waveform").font(.caption.bold()).foregroundStyle(mintInk).padding(14).crystal()
                 Spacer()
                 if link.inRoom {
                     Image(systemName:"person.3.fill").font(.system(size:42)).foregroundColor(mintInk)
                     Text(link.people.isEmpty ? "Ждём участников…":link.people.joined(separator:" · ")).font(.headline).multilineTextAlignment(.center).lineLimit(4)
-                } else {
+                } else if link.currentCall == .live {VideoPane()} else {
                 Text(String(link.caller.prefix(1)).uppercased()).font(.system(size:62,weight:.medium,design:.rounded))
                     .frame(width:138,height:138).crystal(69)
                 }
@@ -316,7 +322,7 @@ struct CallPanel:View {
                     }
                     key("phone.down.fill",link.currentCall == .ringing ? "Отклонить":"Завершить",.red){link.finishCall()}
                 }.padding(.bottom,30)
-            }.padding()
+            }.padding() }
         }.interactiveDismissDisabled()
     }
 }

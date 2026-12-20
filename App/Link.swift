@@ -1,8 +1,28 @@
 import Foundation
+import UIKit
 import Combine
 import MultipeerConnectivity
 
 final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyServiceBrowserDelegate, MCNearbyServiceAdvertiserDelegate {
+    @Published var myProfile=(try? JSONDecoder().decode(Persona.self,from:UserDefaults.standard.data(forKey:"me17") ?? Data())) ?? Persona()
+    @Published var profiles=(try? JSONDecoder().decode([String:Persona].self,from:UserDefaults.standard.data(forKey:"friends17") ?? Data())) ?? [:]
+    var announced=Set<String>()
+    @Published var feed:FrontFeed?
+    @Published var myImage:UIImage?
+    @Published var theirImage:UIImage?
+    @Published var cameraNote=""
+    var lastPicture:TimeInterval=0
+    var localLive:Bool {guard let p=connected,let s=session else{return false};return s.connectedPeers.contains(p)}
+    @Published var party:Party?
+    @Published var showParty=false
+    @Published var offer:Offer?
+    @Published var seat=0
+    var joining:UUID?
+    var partyChat=""
+    var partyHost:String?
+    var roster=[String](),invited=[String]()
+    var usedActions=[UUID]()
+    var playTimer:Timer?
     @Published var currentCall:CallState = .idle
     @Published var muted=false
     @Published var speaker=false
@@ -30,6 +50,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
         relay=r;r.begin()
     }
     func endRelay(){
+        if relay != nil {closeParty();offer=nil;joining=nil;announced.removeAll()}
         if inRoom {finishCall()}
         people=[];relay?.stop();relay=nil;members=[:];neighbors=0;forwarded=0
     }
@@ -57,6 +78,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
         }
     }
     func acceptDirect(_ packet:Packet,_ p:MCPeerID,viaRadio:Bool){
+        if let side=packet.side {receiveSide(side,p.displayName);return}
         guard var log=logs[p.displayName] else{return}
         let fresh = !log.messages.contains(where:{$0.id==packet.id})
         if packet.group==true || (packet.ack && fresh) || (fresh && !log.accepts(packet,mine:false)) {return}
@@ -84,7 +106,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
     private var answer: ((Bool, MCSession?) -> Void)?
     private let me: MCPeerID
     private var locked = false
-    private var session: MCSession!
+    var session: MCSession!
     private var advertiser: MCNearbyServiceAdvertiser?
     private var browser: MCNearbyServiceBrowser?
     private let file = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("dialogs.json")
@@ -132,6 +154,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
         advertiser = nil;browser = nil;active = false;peers = [:];leave()
     }
     func leave(){
+        if relay==nil {closeParty();offer=nil;joining=nil;announced.removeAll()}
         finishCall()
         radio?.stop();radio=nil;radioPeers=0
         answer?(false,nil);answer = nil;incoming = false
@@ -194,6 +217,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
     }
     func share(_ extra:Extra,to id:String)->Bool {send(extra.label,to:id,extra:extra)}
     func receiveMesh(_ p:Packet,from id:String,key:Data,via r:Relay){
+        if let side=p.side {receiveSide(side,id);return}
         let group=p.group==true
         let dialog=group ? r.roomID:id
         let sender=members[id]?.name ?? Identity.label(key)
@@ -265,6 +289,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
                 log.name = self.caller
                 guard self.save(log) else {self.leave();return}
                 self.connected = p;self.pending = nil;self.path = [key]
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.5){if self.session === s {self.shareProfile(key)}}
                 if self.me.displayName<p.displayName {
                     let seed=SymmetricKey(size:.bits256).withUnsafeBytes{Data($0)}
                     self.prepareRadio(p,seed)
@@ -273,6 +298,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
             } else if state == .notConnected {
                 if self.connected==p,self.radio != nil {
                     self.session?.delegate=nil; self.session=nil
+                    self.stopCamera();self.theirImage=nil
                     if self.radioPeers==0 {self.warning="Ожидание Bluetooth. Если связь не появится, отключись и подключись снова."}
                 } else {self.leave();self.warning="Связь завершена"}
             }
@@ -281,6 +307,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
     func session(_ s:MCSession,didReceive data:Data,fromPeer p:MCPeerID){
         DispatchQueue.main.async {
             guard self.session === s,self.connected == p else{return}
+            if data.first==0x56 {self.receiveVideo(data);return}
             if data.count==36,data.starts(with:Data("RY12".utf8)),self.me.displayName>p.displayName {
                 self.prepareRadio(p,Data(data.dropFirst(4)));return
             }
@@ -346,6 +373,7 @@ final class Relay: NSObject, MCNearbyServiceAdvertiserDelegate,MCNearbyServiceBr
         guard let owner else{return}
         expireTalkers()
         owner.members=owner.members.filter{Date().timeIntervalSince($0.value.last)<32}
+        owner.announced.formIntersection(owner.members.keys)
         for p in known {dial(p)}
         hello()
     }
@@ -424,6 +452,7 @@ final class Relay: NSObject, MCNearbyServiceAdvertiserDelegate,MCNearbyServiceBr
                 guard let n=String(data:f.payload,encoding:.utf8),!n.isEmpty,n.count<=24,owner.members.count<100 || owner.members[id] != nil else{return}
                 let reply = owner.members[id]==nil || Date().timeIntervalSince(owner.members[id]!.last)>15
                 owner.members[id]=Member(pub:f.origin,name:n,hops:f.steps,last:Date())
+                owner.shareProfile(id)
                 if reply {self.hello()}
             } else if f.target==self.key.pub {
                 guard let packet=try? self.key.unpack(f,room:self.room) else{return}

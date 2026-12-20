@@ -6,7 +6,9 @@ struct Packet: Codable {
     let ack: Bool
     var extra:Extra? = nil
     var group:Bool? = nil
+        var side:Data? = nil
     var valid:Bool {
+        if let side {return !ack && extra==nil && group==nil && body=="Play17" && side.count<=35500}
         if ack {return body.isEmpty && extra==nil}
         if let extra {return extra.valid && body==extra.label}
         return !body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && body.count<=2000 && body.utf8.count<=12000
