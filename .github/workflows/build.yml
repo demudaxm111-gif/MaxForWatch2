@@ -18,15 +18,17 @@ jobs:
           mkdir -p App/Assets.xcassets/AppIcon.appiconset
           echo '{"info":{"author":"xcode","version":1}}' > App/Assets.xcassets/Contents.json
           echo '{"images":[{"filename":"Icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > App/Assets.xcassets/AppIcon.appiconset/Contents.json
+          export DEVELOPER_DIR="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer"
+          xcodebuild -version
           swift Icon.swift
           xcodegen generate
           xcodebuild -quiet -project Ryadom.xcodeproj -scheme Ryadom -destination 'generic/platform=iOS' -configuration Release -derivedDataPath out CODE_SIGNING_ALLOWED=NO build
           mkdir Payload
           ditto out/Build/Products/Release-iphoneos/Ryadom.app Payload/Ryadom.app
           test -x Payload/Ryadom.app/Ryadom
-          zip -qry Ryadom-1.1.ipa Payload
-          shasum -a 256 Ryadom-1.1.ipa
+          zip -qry Ryadom-1.2.ipa Payload
+          shasum -a 256 Ryadom-1.2.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: Ryadom-IPA
-          path: Ryadom-1.1.ipa
+          path: Ryadom-1.2.ipa

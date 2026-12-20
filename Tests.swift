@@ -37,3 +37,14 @@ precondition(back?.ack==true && back?.id==p.id)
 precondition(wire.next?.next?.next?.steps==3 && wire.next?.next?.next?.next==nil)
 print("PASS: A to relay to B, return receipt, duplicate rejection and hop limit")
 
+
+for limit in [20,185,480] {
+    var receiver=Fragments()
+    let content=Data(repeating:28,count:4097)
+    let pieces=Fragments.cut(content,limit:limit)
+    precondition(pieces.allSatisfy{$0.count<=limit})
+    let received=pieces.compactMap{receiver.add($0)}
+    precondition(received==[content])
+    precondition(receiver.add(Data([2,4]))==nil)
+}
+print("PASS: Bluetooth data framing and reassembly")

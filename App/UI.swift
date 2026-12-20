@@ -7,6 +7,12 @@ let panel = Color(red:0.09,green:0.14,blue:0.20)
 
 @main struct RyadomApp: App {
     @StateObject private var link = Link()
+    init(){
+        if #unavailable(iOS 16.0) {
+            UITableView.appearance().backgroundColor = .clear
+            UITableViewCell.appearance().backgroundColor = .clear
+        }
+    }
     var body: some Scene {
         WindowGroup {
             Home().environmentObject(link).preferredColorScheme(.dark).tint(mintInk)
@@ -18,7 +24,7 @@ struct Home: View {
     @State private var nick = ""
     @State private var editing = false
     var body:some View {
-        NavigationStack(path:$link.path){
+        NavigationView {
             List {
                 if link.name.isEmpty || editing {
                     Section {
@@ -27,7 +33,7 @@ struct Home: View {
                         Text("Включите Wi‑Fi и Bluetooth на обоих iPhone. Разрешите доступ к локальной сети и держите приложение открытым. Ваше имя увидят люди рядом.").foregroundStyle(.secondary)
                         TextField("Ваше имя",text:$nick).textFieldStyle(.roundedBorder)
                         Button("Начать поиск"){link.start(nick);editing=false}.disabled(nick.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                    }.listRowBackground(panel)
+                    }.listRowBackground(Rectangle().fill(.ultraThinMaterial))
                 } else {
                     Section {
                         HStack {
@@ -40,17 +46,25 @@ struct Home: View {
                             Button{nick=link.name;editing=true;link.stop()}label:{Image(systemName:"pencil")}.buttonStyle(.borderless)
                         }
                         if link.relay == nil { Toggle("Видимость рядом",isOn:Binding(get:{link.active},set:{ on in if on {link.start(link.name)} else {link.stop()} })) }
-                    }.listRowBackground(panel)
+                    }.listRowBackground(Rectangle().fill(.ultraThinMaterial))
+                    if link.connected != nil || link.relay != nil {
+                        SignalLine().listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                    }
+                    if link.alertsAllowed==false {
+                        Button("Разрешить уведомления в настройках"){
+                            if let url=URL(string:UIApplication.openSettingsURLString){UIApplication.shared.open(url)}
+                        }.listRowBackground(panel)
+                    }
                     RelayPanel()
                     if let p = link.connected {
                         Section("На связи"){
                             Button("Открыть чат"){link.path=[p.displayName]}
                             Button("Отключиться",role:.destructive){link.leave()}
-                        }.listRowBackground(panel)
+                        }.listRowBackground(Rectangle().fill(.ultraThinMaterial))
                     } else if link.pending != nil {
                         Section {
                             HStack{ProgressView();Text("Ждём ответа…");Spacer();Button("Отмена"){link.leave()}}
-                        }.listRowBackground(panel)
+                        }.listRowBackground(Rectangle().fill(.ultraThinMaterial))
                     } else if link.active {
                         Section {
                             if link.peers.isEmpty {
@@ -67,12 +81,12 @@ struct Home: View {
                                 }
                             }
                         } header:{Text("Рядом с вами")} footer:{Text("Сравните коды на экранах. Один из вас нажимает на имя, второй принимает приглашение.")}
-                        .listRowBackground(panel)
+                        .listRowBackground(Rectangle().fill(.ultraThinMaterial))
                     }
                     Section("Чаты"){
                         if link.logs.isEmpty {Text("Здесь будет ваша переписка").foregroundStyle(.secondary)}
                         ForEach(link.logs.values.sorted(by:{($0.messages.last?.date ?? .distantPast) > ($1.messages.last?.date ?? .distantPast)})){log in
-                            NavigationLink(value:log.id){
+                            Button{link.path=[log.id]}label:{
                                 HStack {
                                     Avatar(name:log.name)
                                     VStack(alignment:.leading){
@@ -82,12 +96,16 @@ struct Home: View {
                                 }
                             }
                         }
-                    }.listRowBackground(panel)
+                    }.listRowBackground(Rectangle().fill(.ultraThinMaterial))
                 }
                 if !link.warning.isEmpty {Text(link.warning).foregroundStyle(.orange).listRowBackground(ink)}
-            }.scrollContentBackground(.hidden).background(ink).navigationTitle("Рядом")
-            .navigationDestination(for:String.self){id in Chat(id:id).id(id)}
-        }
+            }.clearList().background(Lagoon()).navigationTitle("Рядом")
+            .background(
+                NavigationLink(isActive:Binding(get:{!link.path.isEmpty},set:{ if !$0 {link.path=[]} })){
+                    if let id=link.path.last { Chat(id:id).id(id) }
+                } label:{EmptyView()}.hidden()
+            )
+        }.navigationViewStyle(.stack)
         .alert("Запрос на общение",isPresented:$link.incoming){
             Button("Принять"){link.accept()}
             Button("Отклонить",role:.cancel){link.leave()}
@@ -97,7 +115,7 @@ struct Home: View {
 struct Avatar:View {
     let name:String
     var body:some View {
-        Text(String(name.prefix(1)).uppercased()).font(.title3.bold()).foregroundStyle(ink).frame(width:44,height:44).background(mintInk.gradient,in:Circle())
+        Text(String(name.prefix(1)).uppercased()).font(.title3.bold()).foregroundStyle(ink).frame(width:44,height:44).background(LinearGradient(colors:[mintInk,.cyan],startPoint:.topLeading,endPoint:.bottomTrailing),in:Circle())
     }
 }
 struct Chat:View {
@@ -122,7 +140,8 @@ struct Chat:View {
                                         if m.mine {Image(systemName:m.delivered ? "checkmark.circle.fill":"clock")}
                                     }.font(.caption2).opacity(0.75)
                                 }.padding(12).foregroundStyle(m.mine ? ink:Color.white)
-                                .background(m.mine ? mintInk:panel,in:RoundedRectangle(cornerRadius:19))
+                                .background(m.mine ? mintInk:Color.clear,in:RoundedRectangle(cornerRadius:19))
+                                .crystal(19)
                                 .contextMenu{
                                     Button("Скопировать"){UIPasteboard.general.string=m.body}
                                     if online && m.mine && !m.delivered {Button("Повторить"){_ = link.send(m.body,to:id,retry:m.id)}}
@@ -132,24 +151,24 @@ struct Chat:View {
                         }
                         Color.clear.frame(height:1).id("end")
                     }.padding()
-                }.defaultScrollAnchor(.bottom).scrollDismissesKeyboard(.interactively)
-                .onChange(of:messages.count){_,_ in withAnimation{proxy.scrollTo("end",anchor:.bottom)}}
+                }.onAppear{DispatchQueue.main.async{proxy.scrollTo("end",anchor:.bottom)}}
+                .onChange(of:messages.count){_ in withAnimation{proxy.scrollTo("end",anchor:.bottom)}}
             }
             if online {
                 if !link.warning.isEmpty {Text(link.warning).foregroundStyle(.orange).font(.caption)}
                 if draft.count>2000 {Text("До 2000 символов").foregroundStyle(.orange)}
                 HStack(alignment:.bottom){
-                    TextField("Сообщение",text:$draft,axis:.vertical).lineLimit(1...5).padding(12).background(panel,in:RoundedRectangle(cornerRadius:22))
+                    TextField("Сообщение",text:$draft).padding(14).crystal()
                     Button{if link.send(draft,to:id){draft=""}}label:{Image(systemName:"arrow.up.circle.fill").font(.system(size:42))}
                         .disabled(draft.count>2000 || draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }.padding(12)
             } else if let peer=link.peers.keys.first(where:{$0.displayName==id}),link.connected==nil {
                 Button(link.pending==nil ? "Подключиться":"Ждём ответа…"){link.invite(peer)}.disabled(link.pending != nil).padding()
             } else {Text("Нет соединения · история на iPhone").font(.footnote).foregroundStyle(.secondary).padding()}
-        }.onAppear{link.unread.remove(id)}.background(ink).navigationBarTitleDisplayMode(.inline)
+        }.onAppear{link.unread.remove(id)}.background(Lagoon()).navigationBarTitleDisplayMode(.inline)
         .toolbar{
-            ToolbarItem(placement:.principal){VStack{Text(link.logs[id]?.name ?? "").bold();Text(online ? "На связи":"Не в сети").font(.caption).foregroundStyle(online ? mintInk:Color.gray)}}
-            if link.connected?.displayName == id {ToolbarItem(placement:.topBarTrailing){Button{link.leave()}label:{Image(systemName:"phone.down.fill").foregroundStyle(.red)}}}
+            ToolbarItem(placement:.principal){VStack{Text(link.logs[id]?.name ?? "").bold();Text(online ? (link.radioPeers>0 ? "Bluetooth · готов":"Ожидание Bluetooth"):"Не в сети").font(.caption).foregroundStyle(online ? mintInk:Color.gray)}}
+            if link.connected?.displayName == id {ToolbarItem(placement:.navigationBarTrailing){Button{link.leave()}label:{Image(systemName:"phone.down.fill").foregroundStyle(.red)}}}
         }
     }
 }
@@ -180,8 +199,8 @@ struct RelayPanel:View {
                     }
                 }
                 Button("Выйти из цепочки",role:.destructive){link.endRelay();link.start(link.name);room="";open=false}
-            } header:{Text("Ретрансляция")} footer:{Text("Сравните коды собеседников лично. Оставьте приложение открытым на всех телефонах. Поиск может занять до 30 секунд.")}
-            .listRowBackground(panel)
+            } header:{Text("Ретрансляция")} footer:{Text("Сравните коды собеседников лично. Для фона проверьте Bluetooth на каждом телефоне. Поиск может занять до 30 секунд.")}
+            .listRowBackground(Rectangle().fill(.ultraThinMaterial))
         } else {
             Section {
                 DisclosureGroup("Цепочка",isExpanded:$open){
@@ -190,7 +209,41 @@ struct RelayPanel:View {
                     Button("Создать код"){room=String(UUID().uuidString.replacingOccurrences(of:"-",with:"").prefix(12)).lowercased()}
                     Button("Включить цепочку"){link.beginRelay(room)}.disabled(!(8...32).contains(room.trimmingCharacters(in:.whitespacesAndNewlines).count))
                 }
-            }.listRowBackground(panel)
+            }.listRowBackground(Rectangle().fill(.ultraThinMaterial))
         }
+    }
+}
+
+private struct Lagoon:View {
+    var body:some View {
+        ZStack {
+            LinearGradient(colors:[Color(red:0.03,green:0.19,blue:0.24),ink,Color(red:0.06,green:0.05,blue:0.17)],startPoint:.topLeading,endPoint:.bottomTrailing)
+            Circle().fill(mintInk.opacity(0.18)).frame(width:270).blur(radius:55).offset(x:130,y:-270)
+            Circle().fill(Color.indigo.opacity(0.22)).frame(width:280).blur(radius:60).offset(x:-135,y:230)
+        }.ignoresSafeArea().allowsHitTesting(false)
+    }
+}
+private extension View {
+    @ViewBuilder func crystal(_ radius:CGFloat=23)->some View {
+        let shape=RoundedRectangle(cornerRadius:radius,style:.continuous)
+        if #available(iOS 26.0,*) {
+            self.glassEffect(.regular,in:shape)
+        } else {
+            self.background(.ultraThinMaterial,in:shape).overlay(shape.stroke(Color.white.opacity(0.17),lineWidth:0.8).allowsHitTesting(false))
+        }
+    }
+    @ViewBuilder func clearList()->some View {
+        if #available(iOS 16,*) {self.scrollContentBackground(.hidden)}
+        else {self}
+    }
+}
+struct SignalLine:View {
+    @EnvironmentObject var link:Link
+    var body:some View {
+        VStack(alignment:.leading,spacing:9) {
+            Label(link.radioPeers>0 ? "Bluetooth · канал готов":"Bluetooth · ждём соединения",systemImage:"antenna.radiowaves.left.and.right")
+                .font(.subheadline.bold()).foregroundColor(link.radioPeers>0 ? mintInk : .white)
+            Text("Перед блокировкой проверьте готовность на обоих iPhone. Не закрывайте приложение принудительно.").font(.caption).foregroundColor(.secondary)
+        }.padding(14).frame(maxWidth:.infinity,alignment:.leading).crystal()
     }
 }

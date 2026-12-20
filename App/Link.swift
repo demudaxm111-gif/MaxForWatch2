@@ -22,6 +22,31 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
         log.name=m.name
         if save(log){unread.remove(m.id);path=[m.id]}
     }
+    @Published var radioPeers=0
+    @Published var alertsAllowed:Bool?
+    var radio:Radio?
+    func prepareRadio(_ p:MCPeerID,_ data:Data){
+        guard data.count==32,radio==nil else{return}
+        let r=Radio(seed:data);radio=r
+        r.changed={ [weak self] n in self?.radioPeers=n }
+        r.receive={ [weak self] d in
+            guard let self,self.connected==p,let packet=Packet.decode(d) else{return}
+            self.acceptDirect(packet,p,viaRadio:true)
+        }
+    }
+    func acceptDirect(_ packet:Packet,_ p:MCPeerID,viaRadio:Bool){
+        guard var log=logs[p.displayName] else{return}
+        let fresh = !log.messages.contains(where:{$0.id==packet.id})
+        if packet.ack && fresh {return}
+        log.receive(packet)
+        if save(log) && !packet.ack {
+            if fresh {Alerts.shared.post(p.displayName,packet)}
+            let ack=Packet(id:packet.id,body:"",ack:true)
+            if viaRadio,let d=try? JSONEncoder().encode(ack),radio?.send(d)==true {return}
+            transmit(ack,p)
+        }
+    }
+
     static let service = "ryadom-msg"
     @Published var name = UserDefaults.standard.string(forKey:"nickname") ?? ""
     @Published var peers: [MCPeerID:String] = [:]
@@ -39,7 +64,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
     private var session: MCSession!
     private var advertiser: MCNearbyServiceAdvertiser?
     private var browser: MCNearbyServiceBrowser?
-    private let file = URL.documentsDirectory.appendingPathComponent("dialogs.json")
+    private let file = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("dialogs.json")
     var tag:String {String(me.displayName.prefix(4))}
     override init() {
         let defaults = UserDefaults.standard
@@ -50,6 +75,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
             defaults.set(try? NSKeyedArchiver.archivedData(withRootObject:me,requiringSecureCoding:true),forKey:"localPeer")
         }
         super.init()
+        Alerts.shared.owner=self;Alerts.shared.request()
         if FileManager.default.fileExists(atPath:file.path) {
             do { logs = try JSONDecoder().decode([String:ThreadLog].self,from:Data(contentsOf:file)) }
             catch { locked = true; warning = "Не удалось открыть историю. Перезапусти приложение."; return }
@@ -60,7 +86,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
         var next = logs
         next[log.id] = log
         do {
-            try JSONEncoder().encode(next).write(to:file,options:[.atomic,.completeFileProtection])
+            try JSONEncoder().encode(next).write(to:file,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
             logs = next
             return true
         } catch { warning = "Не удалось сохранить чат. Проверь место на iPhone.";return false }
@@ -83,6 +109,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
         advertiser = nil;browser = nil;active = false;peers = [:];leave()
     }
     func leave(){
+        radio?.stop();radio=nil;radioPeers=0
         answer?(false,nil);answer = nil;incoming = false
         session?.delegate = nil;session?.disconnect();session = nil
         connected = nil;pending = nil
@@ -127,8 +154,21 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
         return true
     }
     private func transmit(_ p:Packet,_ peer:MCPeerID){
-        do {try session.send(JSONEncoder().encode(p),toPeers:[peer],with:.reliable)}
-        catch {warning = "Нет подтверждения доставки"}
+        guard let d=try? JSONEncoder().encode(p) else{return}
+        if session?.connectedPeers.contains(peer)==true {
+            do {
+                try session.send(d,toPeers:[peer],with:.reliable)
+                if !p.ack {
+                    DispatchQueue.main.asyncAfter(deadline:.now()+1.5){[weak self] in
+                        guard let self,self.connected==peer,self.logs[peer.displayName]?.messages.contains(where:{$0.id==p.id && !$0.delivered})==true else{return}
+                        _=self.radio?.send(d)
+                    }
+                }
+                return
+            } catch {}
+        }
+        if radio?.send(d)==true {warning="";return}
+        warning = "Нет подтверждения доставки"
     }
     func browser(_ b:MCNearbyServiceBrowser,foundPeer p:MCPeerID,withDiscoveryInfo info:[String:String]?){
         DispatchQueue.main.async {
@@ -162,15 +202,26 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
                 log.name = self.caller
                 guard self.save(log) else {self.leave();return}
                 self.connected = p;self.pending = nil;self.path = [key]
-            } else if state == .notConnected { self.leave();self.warning = "Связь завершена" }
+                if self.me.displayName<p.displayName {
+                    let seed=SymmetricKey(size:.bits256).withUnsafeBytes{Data($0)}
+                    self.prepareRadio(p,seed)
+                    try? s.send(Data("RY12".utf8)+seed,toPeers:[p],with:.reliable)
+                }
+            } else if state == .notConnected {
+                if self.connected==p,self.radio != nil {
+                    self.session?.delegate=nil; self.session=nil
+                    if self.radioPeers==0 {self.warning="Ожидание Bluetooth. Если связь не появится, отключись и подключись снова."}
+                } else {self.leave();self.warning="Связь завершена"}
+            }
         }
     }
     func session(_ s:MCSession,didReceive data:Data,fromPeer p:MCPeerID){
-        guard let packet = Packet.decode(data) else{return}
         DispatchQueue.main.async {
-            guard self.session === s,self.connected == p,var log = self.logs[p.displayName] else{return}
-            log.receive(packet)
-            if self.save(log) && !packet.ack { self.transmit(Packet(id:packet.id,body:"",ack:true),p) }
+            guard self.session === s,self.connected == p else{return}
+            if data.count==36,data.starts(with:Data("RY12".utf8)),self.me.displayName>p.displayName {
+                self.prepareRadio(p,Data(data.dropFirst(4)));return
+            }
+            if let packet=Packet.decode(data){self.acceptDirect(packet,p,viaRadio:false)}
         }
     }
     func session(_ session:MCSession,didReceive stream:InputStream,withName streamName:String,fromPeer peerID:MCPeerID){}
@@ -205,7 +256,14 @@ final class Relay: NSObject, MCNearbyServiceAdvertiserDelegate,MCNearbyServiceBr
         self.owner=owner;name=owner.name;room=Data(SHA256.hash(data:Data(code.utf8)))
         super.init()
     }
+    var radio:Radio?
     func begin(){
+        let r=Radio(seed:room);radio=r
+        r.changed={ [weak self] n in
+            self?.owner?.radioPeers=n
+            if n>0 {self?.hello()}
+        }
+        r.receive={ [weak self] d in self?.process(d,source:nil) }
         let a=MCNearbyServiceAdvertiser(peer:me,discoveryInfo:["g":group],serviceType:service)
         let b=MCNearbyServiceBrowser(peer:me,serviceType:service)
         ad=a;scan=b;a.delegate=self;b.delegate=self
@@ -213,6 +271,7 @@ final class Relay: NSObject, MCNearbyServiceAdvertiserDelegate,MCNearbyServiceBr
         timer=Timer.scheduledTimer(withTimeInterval:10,repeats:true){[weak self] _ in self?.tick()}
     }
     func stop(){
+        radio?.stop();radio=nil;owner?.radioPeers=0
         timer?.invalidate();timer=nil;owner=nil
         ad?.stopAdvertisingPeer();scan?.stopBrowsingForPeers()
         for s in links.values {s.delegate=nil;s.disconnect()}
@@ -264,7 +323,7 @@ final class Relay: NSObject, MCNearbyServiceAdvertiserDelegate,MCNearbyServiceBr
             if state == .notConnected {self.links[p]=nil}
             self.owner?.neighbors=self.links.values.filter{!$0.connectedPeers.isEmpty}.count
             if state == .connected { self.hello() }
-            if self.owner?.neighbors==0 {self.owner?.members=[:]}
+            if self.owner?.neighbors==0 && self.owner?.radioPeers==0 {self.owner?.members=[:]}
         }
     }
     func hello(){
@@ -277,28 +336,36 @@ final class Relay: NSObject, MCNearbyServiceAdvertiserDelegate,MCNearbyServiceBr
     }
     func broadcast(_ f:RelayFrame,except:MCSession?=nil)->Bool {
         guard let d=try? JSONEncoder().encode(f) else{return false}
-        var sent=false
+        var sent=radio?.send(d) ?? false
         for (p,s) in links where s !== except && s.connectedPeers.contains(p) {
             do {try s.send(d,toPeers:[p],with:.reliable);sent=true} catch {}
         }
         return sent
     }
     func session(_ s:MCSession,didReceive data:Data,fromPeer p:MCPeerID){
+        DispatchQueue.main.async {
+            if self.links[p] === s {self.process(data,source:s)}
+        }
+    }
+    func process(_ data:Data,source s:MCSession?){
         guard data.count<=100000,let f=try? JSONDecoder().decode(RelayFrame.self,from:data) else{return}
         DispatchQueue.main.async {
-            guard let owner=self.owner,self.links[p] === s,f.origin != self.key.pub,self.seen.insert(f) else{return}
+            guard let owner=self.owner,f.origin != self.key.pub,self.seen.insert(f) else{return}
             let id="mesh:"+f.origin.base64EncodedString()
             if f.target==nil {
                 guard let n=String(data:f.payload,encoding:.utf8),!n.isEmpty,n.count<=24,owner.members.count<100 || owner.members[id] != nil else{return}
+                let reply = owner.members[id]==nil || Date().timeIntervalSince(owner.members[id]!.last)>15
                 owner.members[id]=Member(pub:f.origin,name:n,hops:f.steps,last:Date())
+                if reply {self.hello()}
             } else if f.target==self.key.pub {
                 guard let packet=try? self.key.unpack(f,room:self.room) else{return}
                 var log=owner.logs[id] ?? ThreadLog(id:id,name:owner.members[id]?.name ?? Identity.label(f.origin))
                 if packet.ack && !log.messages.contains(where:{$0.mine && $0.id==packet.id}){return}
+                let fresh = !log.messages.contains(where:{$0.id==packet.id})
                 log.receive(packet)
                 if owner.save(log) && !packet.ack {
                     _=self.send(Packet(id:packet.id,body:"",ack:true),to:f.origin)
-                    if owner.path.last != id {owner.unread.insert(id)}
+                    if fresh { Alerts.shared.post(id,packet) }
                 }
                 return
             }

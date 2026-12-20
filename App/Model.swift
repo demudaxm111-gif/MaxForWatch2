@@ -62,7 +62,7 @@ struct Identity {
     var pub:Data {secret.publicKey.rawRepresentation}
     static func label(_ data:Data)->String {SHA256.hash(data:data).prefix(5).map{String(format:"%02X",$0)}.joined()}
     static func local() -> Identity {
-        let u=URL.applicationSupportDirectory.appendingPathComponent("relay.key")
+        let u=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("relay.key")
         if let d=try? Data(contentsOf:u),let k=try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation:d){return Identity(secret:k)}
         let k=Curve25519.KeyAgreement.PrivateKey()
         try? FileManager.default.createDirectory(at:u.deletingLastPathComponent(),withIntermediateDirectories:true)
@@ -88,3 +88,24 @@ struct Identity {
     }
 }
 
+
+struct Fragments {
+    private var bytes=Data()
+    private var active=false
+    static func cut(_ d:Data,limit:Int)->[Data] {
+        guard limit>1,!d.isEmpty else{return []}
+        return stride(from:0,to:d.count,by:limit-1).map{ i in
+            let end=min(i+limit-1,d.count)
+            let flag:UInt8=(i==0 ? 1:0) | (end==d.count ? 2:0)
+            return Data([flag])+d.subdata(in:i..<end)
+        }
+    }
+    mutating func add(_ d:Data)->Data? {
+        guard let h=d.first,h<4,d.count>=2 else{active=false;bytes=Data();return nil}
+        if h & 1 != 0 {active=true;bytes=Data()}
+        guard active,bytes.count+d.count-1<=100028 else {active=false;bytes=Data();return nil}
+        bytes.append(contentsOf:d.dropFirst())
+        if h & 2 != 0 {active=false;let value=bytes;bytes=Data();return value}
+        return nil
+    }
+}
