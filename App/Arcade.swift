@@ -27,22 +27,18 @@ struct PartyButton:View {
 struct PartyScreen:View {
     @EnvironmentObject var link:Link
     @State private var leave=false
-    var body:some View {
-        NavigationView {
-            ScrollView {
-                if let g=link.party,g.names.indices.contains(link.seat) {
-                    VStack(spacing:16) {
-                        if g.stage=="wait" {
+    @ViewBuilder private func lobby(_ g:Party)->some View {
                             Image(systemName:g.kind.icon).font(.system(size:56)).foregroundColor(mintInk)
                             Text(g.kind.rawValue).font(.largeTitle.bold())
-                            Text("Игроков: "+String(g.names.count)+" · нужно от "+String(g.kind.minPeople)+" до "+String(g.kind.maxPeople))
+                            Text("Игроков: \(g.names.count) · нужно от \(g.kind.minPeople) до \(g.kind.maxPeople)")
                             ForEach(g.names.indices,id:\.self){i in Text(g.names[i]+(i==0 ? " · ведущий":"")).padding(10).frame(maxWidth:.infinity).background(panel,in:Capsule())}
                             if link.partyHost==nil {
                                 Button("Начать партию"){link.action(PlayAction("start"))}.buttonStyle(.borderedProminent).disabled(g.names.count<g.kind.minPeople)
                                 Button("Повторить приглашение"){link.sendOffers()}
                             } else {Text("Ждём начала партии")}
                             Text("Оставьте приложение открытым на всех телефонах. Игру ведёт создатель комнаты.").font(.footnote).foregroundColor(.secondary)
-                        } else {
+    }
+    @ViewBuilder private func game(_ g:Party)->some View {
                             if !g.note.isEmpty {Text(g.note).font(.callout)}
                             if g.stage=="end" {
                                 Text(g.winner).font(.title2.bold()).foregroundColor(mintInk)
@@ -55,6 +51,16 @@ struct PartyScreen:View {
                             case .race:Highway(g:g)
                             case .pool:PoolTable(g:g)
                             }
+    }
+    var body:some View {
+        NavigationView {
+            ScrollView {
+                if let g=link.party,g.names.indices.contains(link.seat) {
+                    VStack(spacing:16) {
+                        if g.stage=="wait" {
+                            lobby(g)
+                        } else {
+                            game(g)
                         }
                     }.padding().frame(maxWidth:580)
                 }
@@ -239,7 +245,8 @@ private struct Highway:View {
                 HStack {Text(g.names[j]).lineLimit(1);ProgressView(value:Double(g.distance[j]),total:300).tint(j==i ? mintInk:.orange);Text(String(g.distance[j])+" м").monospacedDigit()}
             }
             GeometryReader{geo in
-                let w=geo.size.width/3,h=geo.size.height
+                let w:CGFloat=geo.size.width/3
+                let h:CGFloat=geo.size.height
                 ZStack{
                     Color(white:0.13)
                     ForEach(1..<3,id:\.self){lane in Rectangle().fill(Color.white.opacity(0.3)).frame(width:2).position(x:CGFloat(lane)*w,y:h/2)}
