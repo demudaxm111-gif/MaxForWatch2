@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 30
     env:
       HUASIDELOAD_TEAM_ID: ''
@@ -41,6 +41,22 @@ jobs:
             dirname "$bin" >> "$GITHUB_PATH"
           fi
           xcodegen --version | tee output/xcodegen-version.txt
+      - name: Test catalog parser
+        run: |
+          set -e
+          cp HuaSideload/GTIndex.swift /tmp/index.swift
+          echo >> /tmp/index.swift
+          cat >> /tmp/index.swift <<'SWIFT'
+          let line = "<tr><td>科学计算器</td><td>实用工具</td><td>demo</td></tr>"
+          let fixture = "HUAWEI WATCH GT 3 Pro 应用市场" + (0..<12).map {line.replacingOccurrences(of:"科学计算器",with:"科学计算器"+String($0))}.joined() + line.replacingOccurrences(of:"科学计算器",with:"已下架")
+          let rows = try GTIndex.parse(Data(fixture.utf8))
+          precondition(rows.count==12 && rows[0].suggestion=="Калькулятор" && rows[0].category=="Инструменты")
+          if let raw=try? Data(contentsOf:URL(fileURLWithPath:"/tmp/gt.html")),let items=try? GTIndex.parse(raw){
+              print("Huawei live items",items.count)
+          }
+          SWIFT
+          curl -fsS --max-time 12 https://consumer.huawei.com/cn/support/content/zh-cn15878302/ -o /tmp/gt.html || echo "Live catalog unavailable on runner"
+          swift /tmp/index.swift
       - name: Generate project
         shell: bash
         run: |

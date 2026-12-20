@@ -16,6 +16,11 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    NavigationLink { GTGallery() } label:{
+                        Label("Каталог GT",systemImage:"square.grid.2x2.fill")
+                    }
+                } footer:{ Text("Список AppGallery для серии GT с сайта Huawei · Китай") }
                 statusSection
 
                 ForEach(link.features.indices, id: \.self) { index in
