@@ -1,50 +1,31 @@
-name: MAX Watch 0.7
+name: WristPlay
 on:
   push:
-    branches: [main]
-  workflow_dispatch:
+    branches: [wrist-video]
 permissions:
   contents: read
 jobs:
   build:
     runs-on: macos-15
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m py_compile Bridge/server.py Bridge/pictures.py
-      - name: Build unsigned Watch IPA
-        run: |
-          set -euo pipefail
+      - run: |
+          set -eo pipefail
           command -v xcodegen || brew install xcodegen
+          (cat Shared/Clip.swift; echo; cat Tests.swift) >/tmp/tests.swift
+          swift /tmp/tests.swift
+          swift Icon.swift
           bash generate-icons.sh
           xcodegen generate
-          xcodebuild -project MaxForWatch2.xcodeproj -scheme MaxForWatch2 -destination 'generic/platform=iOS' -configuration Release -derivedDataPath out CODE_SIGNING_ALLOWED=NO build
-          mkdir -p Payload
-          ditto out/Build/Products/Release-iphoneos/MaxForWatch2.app Payload/MaxForWatch2.app
-          test -x Payload/MaxForWatch2.app/Watch/MaxWatch.app/MaxWatch
-          test -s Payload/MaxForWatch2.app/Assets.car
-          test -s Payload/MaxForWatch2.app/Watch/MaxWatch.app/Assets.car
-          zip -qry MAX-Watch-0.7.ipa Payload
-          unzip -tq MAX-Watch-0.7.ipa
+          xcodebuild -quiet -project WristPlay.xcodeproj -scheme WristPlay -destination 'generic/platform=iOS' -configuration Release -derivedDataPath out CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          ditto out/Build/Products/Release-iphoneos/WristPlay.app Payload/WristPlay.app
+          test -x Payload/WristPlay.app/Watch/WristPlayWatch.app/WristPlayWatch
+          cp NOTICE.txt Payload/WristPlay.app/NOTICE.txt
+          zip -qry WristPlay-1.0.ipa Payload
+          shasum -a 256 WristPlay-1.0.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: MAX-Watch-0.7
-          path: MAX-Watch-0.7.ipa
-          if-no-files-found: error
-  release:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: MAX-Watch-0.7
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          if gh release view v0.7-watch >/dev/null 2>&1; then
-            gh release upload v0.7-watch MAX-Watch-0.7.ipa --clobber
-          else
-            gh release create v0.7-watch MAX-Watch-0.7.ipa --target "$GITHUB_SHA" --title "MAX Watch 0.7 (experimental)" --notes "Встроенная русская клавиатура для ответов на часах. Совместима с сервером 0.6. Для установки подпишите IPA через WatchBridge."
-          fi
+          name: WristPlay-IPA
+          path: WristPlay-1.0.ipa

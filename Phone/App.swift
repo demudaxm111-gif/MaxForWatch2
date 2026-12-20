@@ -1,80 +1,53 @@
 import SwiftUI
 import WatchConnectivity
-import Foundation
+import YouTubeKit
 
-final class PhonePairing: NSObject, ObservableObject, WCSessionDelegate {
-    @Published var status = "Открой MAX Watch на часах"
-    @Published var ready = false
-    private var lastID: String?
-    override init() {
-        super.init()
-        guard WCSession.isSupported() else { status = "WatchConnectivity недоступен"; return }
-        WCSession.default.delegate = self
-        WCSession.default.activate()
+final class Relay:NSObject,WCSessionDelegate,ObservableObject {
+ @Published var status="Подключение…"
+ override init(){
+  super.init()
+  if WCSession.isSupported(){ WCSession.default.delegate=self; WCSession.default.activate() }
+ }
+ func session(_ session:WCSession,activationDidCompleteWith state:WCSessionActivationState,error:Error?){
+  DispatchQueue.main.async { self.status = state == .activated ? (session.isWatchAppInstalled ? "Часы подключены к приложению" : "Установи приложение на часы") : "Проверь подключение часов" }
+ }
+ func sessionDidBecomeInactive(_ session:WCSession){}
+ func sessionDidDeactivate(_ session:WCSession){ session.activate() }
+ func sessionWatchStateDidChange(_ session:WCSession){ self.session(session,activationDidCompleteWith:session.activationState,error:nil) }
+ func session(_ session:WCSession,didReceiveMessage message:[String:Any],replyHandler:@escaping ([String:Any])->Void){
+  guard let id=message["id"] as? String, id.range(of:"^[A-Za-z0-9_-]{11}$",options:.regularExpression) != nil else {replyHandler(["error":true]);return}
+  Task {
+   do {
+    let streams=try await YouTube(videoID:id,methods:[.local]).streams
+    let playable=streams.filterVideoAndAudio().filter { $0.isNativelyPlayable && $0.url.scheme == "https" && ($0.url.host?.hasSuffix(".googlevideo.com") ?? false) }
+    if let stream=playable.min(by:{ abs(($0.videoResolution ?? 999)-360) < abs(($1.videoResolution ?? 999)-360) }) {
+     replyHandler(["url":stream.url.absoluteString]);return
     }
-    @MainActor func send(address: String, key: String) {
-        let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URLComponents(string: address), url.scheme == "https",
-              url.host != nil, url.user == nil, url.password == nil, url.query == nil,
-              url.fragment == nil, url.path.isEmpty || url.path == "/", !key.isEmpty else {
-            status = "Проверь HTTPS-адрес и ключ"; return
-        }
-        let session = WCSession.default
-        guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else {
-            status = "Открой установленный MAX Watch на сопряжённых часах"; return
-        }
-        let id = UUID().uuidString
-        lastID = id
-        do {
-            try session.updateApplicationContext(["setupID": id, "address": address, "key": key])
-            status = "В очереди. Открой MAX Watch на часах для получения."
-        } catch { status = "Передача не удалась: " + error.localizedDescription }
-    }
-    func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
-        DispatchQueue.main.async {
-            self.ready = state == .activated
-            if !self.ready { self.status = error?.localizedDescription ?? "Нет связи с часами" }
-        }
-    }
-    func sessionDidBecomeInactive(_ session: WCSession) { DispatchQueue.main.async { self.ready = false } }
-    func sessionDidDeactivate(_ session: WCSession) { session.activate() }
-    func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
-        DispatchQueue.main.async {
-            guard let id = applicationContext["setupAck"] as? String, id == self.lastID else { return }
-            if applicationContext["ok"] as? Bool == true {
-                self.status = "Настройки сохранены на часах"
-                // Remove the queued secret after the watch confirms saving it.
-                try? session.updateApplicationContext(["setupComplete": id])
-                self.lastID = nil
-            } else { self.status = "Часы не смогли сохранить настройки" }
-        }
-    }
+   } catch {}
+   replyHandler(["error":true])
+  }
+ }
 }
-
-@main struct InstallerApp: App {
-    @StateObject private var pairing = PhonePairing()
-    @State private var address = ""
-    @State private var key = ""
-    var body: some Scene {
-        WindowGroup {
-            NavigationStack {
-                Form {
-                    Section("Подключение") {
-                        TextField("HTTPS-адрес сервера", text: $address)
-                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        SecureField("Ключ сервера", text: $key)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        Button("Отправить на часы") { pairing.send(address: address, key: key) }
-                            .disabled(!pairing.ready || address.isEmpty || key.isEmpty)
-                        Text(pairing.status).font(.footnote)
-                    }
-                    Section {
-                        Text("Вставь адрес и ключ из окна сервера на компьютере. Открой MAX Watch на часах. После передачи iPhone для переписки не нужен.")
-                        Text("Не вводи SMS-код или пароль MAX.").foregroundStyle(.secondary)
-                    }
-                }.navigationTitle("MAX Watch 0.7")
-            }
-        }
-    }
+@main struct PhoneApp:App {
+ @StateObject var relay=Relay()
+ @State private var url=""
+ @State private var note=""
+ var body:some Scene {
+  WindowGroup {
+   NavigationStack {
+    Form {
+     Section { Label(relay.status,systemImage:"applewatch").foregroundStyle(.orange) } footer:{Text("Оставь iPhone рядом с часами. Для просмотра нужен интернет. Некоторые ролики могут быть недоступны.")}
+     Section("На часы") {
+      TextField("Ссылка YouTube",text:$url).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+      Button("Передать ссылку") {
+       guard let id=Clip.parse(url) else {note="Проверь ссылку";return}
+       do {try WCSession.default.updateApplicationContext(["clip":id]);note="Ссылка подготовлена для часов";url=""} catch {note="Открой приложение на часах"}
+      }
+      if !note.isEmpty { Text(note).font(.footnote) }
+     }
+     Section { Text("Открой WristPlay на часах. Найди ролик голосом или выбери «С iPhone». Нажми на видео для запуска.").font(.callout) }
+    }.navigationTitle("WristPlay").tint(.orange)
+   }.preferredColorScheme(.dark)
+  }
+ }
 }
