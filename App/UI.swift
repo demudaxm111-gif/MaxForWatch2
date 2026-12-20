@@ -157,7 +157,7 @@ struct Chat:View {
             }
             if link.connected?.displayName == id {
                 Button{link.dialVoice()}label:{
-                    Label(link.radio?.hasVoice==true ? "Позвонить по Bluetooth":"Для звонка нужен Bluetooth и версия 1.3",systemImage:"phone.fill")
+                    Label(link.radio?.hasVoice==true ? "Позвонить по Bluetooth":"Для звонка нужен Bluetooth и версия 1.4",systemImage:"phone.fill")
                         .font(.footnote.bold()).padding(12).frame(maxWidth:.infinity).crystal()
                 }.disabled(link.radio?.hasVoice != true).padding(.horizontal)
             }
@@ -285,11 +285,12 @@ struct CallPanel:View {
                     .frame(width:138,height:138).crystal(69)
                 Text(link.caller).font(.largeTitle.bold()).lineLimit(2)
                 Text(title).font(.title2.monospacedDigit()).foregroundColor(mintInk)
+                if link.currentCall == .live {Text(link.voiceStatus).font(.caption.monospacedDigit()).foregroundColor(.secondary)}
                 Spacer()
                 HStack(spacing:23) {
                     if link.currentCall == .ringing {key("phone.fill","Принять",.green){link.answerVoice()}}
                     if link.currentCall == .live {
-                        key(link.muted ? "mic.slash.fill":"mic.fill",link.muted ? "Включить":"Микрофон",link.muted ? .orange:panel){link.muted.toggle()}
+                        key(link.muted ? "mic.slash.fill":"mic.fill",link.muted ? "Включить":"Микрофон",link.muted ? .orange:panel){link.muted.toggle();if link.muted {link.radio?.resetVoice()}}
                         key(link.speaker ? "speaker.wave.3.fill":"speaker.fill","Динамик",link.speaker ? .blue:panel){link.switchSpeaker()}
                     }
                     key("phone.down.fill",link.currentCall == .ringing ? "Отклонить":"Завершить",.red){link.finishCall()}

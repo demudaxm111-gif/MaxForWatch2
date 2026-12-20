@@ -3,13 +3,14 @@ import UIKit
 import UserNotifications
 import AudioToolbox
 
-private final class Capture {
+final class Capture {
     let converter:AVAudioConverter
     let format:AVAudioFormat
     var samples=[Float]()
     var codec=SpeechCodec()
     init?(_ source:AVAudioFormat,_ target:AVAudioFormat){
         guard let c=AVAudioConverter(from:source,to:target) else{return nil}
+        if source.channelCount>1 {c.channelMap=[0]}
         format=target;converter=c
     }
     func convert(_ input:AVAudioPCMBuffer,_ send:(Data)->Void){
@@ -31,10 +32,10 @@ private final class Capture {
 
 final class VoiceIO {
     private let engine=AVAudioEngine()
-    private let player=AVAudioPlayerNode()
+    let playback=SpeechBuffer()
     private let format=AVAudioFormat(standardFormatWithSampleRate:8000,channels:1)!
     private var tapped=false
-    private var buffered=0
+
     private var token:NSObjectProtocol?
     func start(onStop:@escaping()->Void,send:@escaping(Data)->Void)throws {
         let session=AVAudioSession.sharedInstance()
@@ -45,6 +46,13 @@ final class VoiceIO {
         try input.setVoiceProcessingEnabled(true)
         let source=input.outputFormat(forBus:0)
         guard source.channelCount>0,source.sampleRate>0,let capture=Capture(source,format) else {throw NSError(domain:"Voice",code:1)}
+        let buffer=playback
+        let player=AVAudioSourceNode(format:format){_,_,frames,list in
+            let outputs=UnsafeMutableAudioBufferListPointer(list)
+            guard let first=outputs.first,let bytes=first.mData,Int(first.mDataByteSize)>=Int(frames)*4 else{return -50}
+            buffer.render(bytes.assumingMemoryBound(to:Float.self),Int(frames))
+            return noErr
+        }
         engine.attach(player)
         engine.connect(player,to:engine.mainMixerNode,format:format)
         input.installTap(onBus:0,bufferSize:AVAudioFrameCount(source.sampleRate*0.02),format:source){ buffer,_ in
@@ -54,25 +62,15 @@ final class VoiceIO {
             }
         }
         tapped=true
-        engine.prepare();try engine.start();player.play()
+        engine.prepare();try engine.start()
         token=NotificationCenter.default.addObserver(forName:AVAudioSession.interruptionNotification,object:nil,queue:.main){ note in
             if (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)==AVAudioSession.InterruptionType.began.rawValue {onStop()}
-        }
-    }
-    func play(_ data:Data){
-        guard engine.isRunning,buffered<12,let floats=SpeechCodec.decode(data),
-          let pcm=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(floats.count)),let dest=pcm.floatChannelData else{return}
-        pcm.frameLength=pcm.frameCapacity
-        floats.withUnsafeBufferPointer{ dest[0].update(from:$0.baseAddress!,count:floats.count) }
-        buffered+=1
-        player.scheduleBuffer(pcm,completionCallbackType:.dataPlayedBack){[weak self] _ in
-            DispatchQueue.main.async {self?.buffered -= 1}
         }
     }
     func stop(){
         if let token {NotificationCenter.default.removeObserver(token)}
         if tapped {engine.inputNode.removeTap(onBus:0);tapped=false}
-        if player.engine != nil {player.stop()}
+
         engine.stop()
         try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation)
     }
@@ -137,7 +135,7 @@ extension Link {
     private func beginSound(reply:Bool){
         let id=callID
         let io=VoiceIO()
-        sound=io;voiceSeq=0;lastSeq=nil;muted=false;speaker=false
+        voiceStatus="Ждём голос";radio?.resetVoice();sound=io;voiceSeq=0;lastSeq=nil;muted=false;speaker=false
         do {
             try io.start(onStop:{[weak self] in
                 if self?.callID==id {self?.finishCall("Аудиосеанс прерван")}
@@ -153,6 +151,12 @@ extension Link {
         callTimer=Timer.scheduledTimer(withTimeInterval:1,repeats:true){ [weak self] _ in
             guard let self,self.callID==id else{return}
             self.seconds+=1
+            if let b=self.sound?.playback {
+                let total=b.received+b.missing
+                if total>0 {
+                    self.voiceStatus="Пропуски: "+String(b.missing*100/total)+"% · Паузы: "+String(b.underruns)
+                }
+            }
             if self.seconds%3==0 {_=self.control(.ping,id)}
             if ProcessInfo.processInfo.systemUptime-self.lastVoice>12 {self.finishCall("Соединение потеряно")}
         }
@@ -161,7 +165,7 @@ extension Link {
         guard currentCall == .live,let f=VoiceFrame.parse(data),f.call==callID else{return}
         if let lastSeq,f.sequence<=lastSeq {return}
         lastVoice=ProcessInfo.processInfo.systemUptime;lastSeq=f.sequence
-        sound?.play(f.audio)
+        sound?.playback.enqueue(f)
     }
     func switchSpeaker(){
         do {try AVAudioSession.sharedInstance().overrideOutputAudioPort(speaker ? .none:.speaker);speaker.toggle()}
@@ -176,6 +180,6 @@ extension Link {
         clearRing()
         recentCalls.append(callID);if recentCalls.count>32 {recentCalls.removeFirst()}
         callTimer?.invalidate();callTimer=nil;callID=UUID();currentCall = .idle
-        sound?.stop();sound=nil;warning=reason
+        radio?.resetVoice();sound?.stop();sound=nil;warning=reason
     }
 }

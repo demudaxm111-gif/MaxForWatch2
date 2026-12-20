@@ -9,13 +9,39 @@ final class Radio:NSObject,CBCentralManagerDelegate,CBPeripheralManagerDelegate,
     private var voices=[UUID:CBCharacteristic]()
     var audio:((Data)->Void)?
     var hasVoice:Bool {voices.keys.contains{(peers[$0]?.maximumWriteValueLength(for:.withoutResponse) ?? 0)>=VoiceFrame.size+28}}
+    private var voiceQueue=[Data]()
+    private var wakeup:DispatchSourceTimer?
+    private var due:TimeInterval=0
+    var congested=0
+    func resetVoice(){
+        wakeup?.cancel();wakeup=nil;voiceQueue.removeAll();due=0;congested=0
+    }
     func sendVoice(_ data:Data){
         guard !stopped,data.count==VoiceFrame.size,let sealed=try? ChaChaPoly.seal(data,using:key,authenticating:Data("speech".utf8)) else{return}
+        if voiceQueue.count>=16 {voiceQueue.removeFirst();congested+=1}
+        voiceQueue.append(sealed.combined)
+        if wakeup==nil {
+            let t=DispatchSource.makeTimerSource(queue:.main)
+            t.schedule(deadline:.now(),repeating:.milliseconds(5),leeway:.milliseconds(1))
+            t.setEventHandler{[weak self] in self?.pumpVoice()}
+            wakeup=t;t.resume()
+        }
+        pumpVoice()
+    }
+    func peripheralIsReady(toSendWriteWithoutResponse peripheral:CBPeripheral){pumpVoice()}
+    private func pumpVoice(){
+        let now=ProcessInfo.processInfo.systemUptime
+        guard !stopped,let payload=voiceQueue.first,now>=due else{return}
         for (id,c) in voices {
-            guard let p=peers[id],p.canSendWriteWithoutResponse,p.maximumWriteValueLength(for:.withoutResponse)>=sealed.combined.count else{continue}
-            p.writeValue(sealed.combined,for:c,type:.withoutResponse)
+            guard let p=peers[id],p.canSendWriteWithoutResponse,p.maximumWriteValueLength(for:.withoutResponse)>=payload.count else{continue}
+            p.writeValue(payload,for:c,type:.withoutResponse)
+            voiceQueue.removeFirst()
+            let step:Double=voiceQueue.count>8 ? 0.015:0.020
+            due=now-due>0.010 ? now+step : due+step
+            return
         }
     }
+
     private let service:CBUUID
     private let channel=CBUUID(string:"1325D8F3-273C-4563-9210-F1A146847734")
     private let key:SymmetricKey
@@ -37,7 +63,7 @@ final class Radio:NSObject,CBCentralManagerDelegate,CBPeripheralManagerDelegate,
         server=CBPeripheralManager(delegate:self,queue:.main)
     }
     func stop(){
-        stopped=true;audio=nil;receive=nil;changed=nil
+        resetVoice();stopped=true;audio=nil;receive=nil;changed=nil
         if central.state == .poweredOn {
             central.stopScan()
             for p in peers.values {central.cancelPeripheralConnection(p)}

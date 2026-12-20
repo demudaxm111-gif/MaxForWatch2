@@ -7,6 +7,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
     @Published var muted=false
     @Published var speaker=false
     @Published var seconds=0
+    @Published var voiceStatus=""
     var voiceSeq:UInt32=0
     var lastSeq:UInt32?
     var lastVoice:TimeInterval=0

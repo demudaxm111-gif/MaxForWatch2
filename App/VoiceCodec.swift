@@ -69,3 +69,65 @@ struct VoiceSignal:Codable {
     let id:UUID
     let kind:Kind
 }
+
+
+// Playback is clocked by the audio device. Network callbacks only fill this mono FIFO.
+final class SpeechBuffer {
+    private let lock=NSLock()
+    private var ring=[Float](repeating:0,count:SpeechCodec.frames*24)
+    private var head=0,available=0
+    private var started=false
+    private var last:UInt32?
+    private var tail:Float=0
+    private var fade=0
+    private(set) var missing=0
+    private(set) var received=0
+    private(set) var underruns=0
+    private func push(_ sample:Float){
+        ring[(head+available)%ring.count]=sample
+        available+=1
+        tail=sample
+    }
+    func enqueue(_ frame:VoiceFrame){
+        guard let pcm=SpeechCodec.decode(frame.audio) else{return}
+        lock.lock();defer{lock.unlock()}
+        let n=SpeechCodec.frames
+        var gaps=0
+        if let prev=last {
+            guard frame.sequence>prev else{return}
+            gaps=Int(frame.sequence-prev-1)
+            missing+=gaps
+        }
+        received+=1;last=frame.sequence
+        if gaps>3 || available+n*(gaps+1)>ring.count {
+            head=0;available=0;started=false;gaps=0
+        }
+        if gaps>0 {
+            let from=tail
+            for i in 0..<(n*gaps){push(from*max(0,1-Float(i+1)/40))}
+        }
+        for i in 0..<n {
+            push(gaps>0 && i<40 ? pcm[i]*Float(i)/40 : pcm[i])
+        }
+    }
+    func render(_ dest:UnsafeMutablePointer<Float>,_ count:Int){
+        dest.update(repeating:0,count:count)
+        guard lock.try() else{return}
+        defer{lock.unlock()}
+        if !started {
+            guard available>=max(count,SpeechCodec.frames*7) else{return}
+            started=true;fade=40
+        }
+        let take=min(count,available)
+        for i in 0..<take {
+            var value=ring[head]
+            head=(head+1)%ring.count
+            if fade>0 {value*=1-Float(fade)/40;fade-=1}
+            if take<count && take-i<=40 {value*=Float(take-i)/40}
+            dest[i]=value
+        }
+        available-=take
+        if take<count {started=false;underruns+=1}
+    }
+}
+

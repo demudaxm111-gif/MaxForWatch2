@@ -68,3 +68,49 @@ for k in 0..<100 {
 precondition(peak<0.08 && SpeechCodec.decode(Data(repeating:255,count:83))==nil)
 precondition(VoiceFrame.parse(Data(count:30))==nil)
 print("PASS: voice codec, lost frames, bounds, call ID and packet size")
+
+
+// Exercise the same AVAudioConverter, framing, codec and playout that the app runs.
+let inputFile=try AVAudioFile(forReading:URL(fileURLWithPath:"/tmp/phrase.aiff"))
+let inputFormat=inputFile.processingFormat
+let target=AVAudioFormat(standardFormatWithSampleRate:8000,channels:1)!
+let testCapture=Capture(inputFormat,target)!
+var captured=[VoiceFrame]()
+let testId=UUID()
+while inputFile.framePosition<inputFile.length {
+    let sourceBuffer=AVAudioPCMBuffer(pcmFormat:inputFormat,frameCapacity:2048)!
+    try inputFile.read(into:sourceBuffer)
+    if sourceBuffer.frameLength==0 {break}
+    testCapture.convert(sourceBuffer){ bytes in
+        let sent=VoiceFrame(call:testId,sequence:UInt32(captured.count+1),audio:bytes)
+        captured.append(VoiceFrame.parse(sent.data)!)
+    }
+}
+let duration=Double(inputFile.length)/inputFormat.sampleRate
+precondition(duration>1 && abs(Double(captured.count)/50-duration)<0.06)
+let jitter=SpeechBuffer()
+var output=[Float](),reference=[Float]()
+let simulatedCount=(captured.count/5)*5
+for start in stride(from:0,to:simulatedCount,by:5){
+    for i in start..<(start+5) {
+        jitter.enqueue(captured[i])
+        reference.append(contentsOf:SpeechCodec.decode(captured[i].audio)!)
+    }
+    if start==0 {continue}
+    for _ in 0..<10 {
+        var samples=[Float](repeating:0,count:80)
+        samples.withUnsafeMutableBufferPointer{jitter.render($0.baseAddress!,80)}
+        output+=samples
+    }
+}
+precondition(jitter.underruns==0 && jitter.missing==0 && output.count>8000)
+precondition(Array(output.dropFirst(40))==Array(reference[40..<output.count]))
+precondition(output.contains{abs($0)>0.01} && output.allSatisfy{$0.isFinite})
+let lossy=SpeechBuffer()
+for i in 0..<20 where i != 5 {lossy.enqueue(captured[i]);lossy.enqueue(captured[i])}
+precondition(lossy.received==19 && lossy.missing==1)
+var recovered=[Float](repeating:0,count:20*160)
+recovered.withUnsafeMutableBufferPointer{lossy.render($0.baseAddress!,$0.count)}
+precondition(Array(recovered[(7*160)...])==Array(reference[(7*160)..<(20*160)]))
+print("PASS: synthesized speech",duration,"seconds,",captured.count,"frames; 100 ms bursts, zero playout underruns, gap recovery")
+
