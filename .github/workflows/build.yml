@@ -24,9 +24,9 @@ jobs:
           mkdir Payload
           ditto out/Build/Products/Release-iphoneos/Ryadom.app Payload/Ryadom.app
           test -x Payload/Ryadom.app/Ryadom
-          zip -qry Ryadom-1.0.ipa Payload
-          shasum -a 256 Ryadom-1.0.ipa
+          zip -qry Ryadom-1.1.ipa Payload
+          shasum -a 256 Ryadom-1.1.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: Ryadom-IPA
-          path: Ryadom-1.0.ipa
+          path: Ryadom-1.1.ipa

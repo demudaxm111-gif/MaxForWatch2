@@ -29,3 +29,62 @@ struct ThreadLog: Codable, Identifiable {
         }
     }
 }
+
+import CryptoKit
+
+struct RelayFrame: Codable {
+    let nonce: UUID
+    let origin: Data
+    let target: Data?
+    let payload: Data
+    var steps = 0
+    var next: RelayFrame? {
+        guard (0..<3).contains(steps) else {return nil}
+        var f = self; f.steps += 1; return f
+    }
+    var valid: Bool {
+        origin.count == 32 && (0...3).contains(steps) &&
+        (target == nil ? (1...512).contains(payload.count) : (target?.count == 32 && (28...65564).contains(payload.count)))
+    }
+}
+struct SeenFrames {
+    var ids = Set<UUID>()
+    var order = [UUID]()
+    mutating func insert(_ f:RelayFrame)->Bool {
+        guard f.valid,ids.insert(f.nonce).inserted else{return false}
+        order.append(f.nonce)
+        if order.count>2048 {ids.remove(order.removeFirst())}
+        return true
+    }
+}
+struct Identity {
+    let secret:Curve25519.KeyAgreement.PrivateKey
+    var pub:Data {secret.publicKey.rawRepresentation}
+    static func label(_ data:Data)->String {SHA256.hash(data:data).prefix(5).map{String(format:"%02X",$0)}.joined()}
+    static func local() -> Identity {
+        let u=URL.applicationSupportDirectory.appendingPathComponent("relay.key")
+        if let d=try? Data(contentsOf:u),let k=try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation:d){return Identity(secret:k)}
+        let k=Curve25519.KeyAgreement.PrivateKey()
+        try? FileManager.default.createDirectory(at:u.deletingLastPathComponent(),withIntermediateDirectories:true)
+        #if os(iOS)
+        try? k.rawRepresentation.write(to:u,options:[.atomic,.completeFileProtection])
+        #endif
+        return Identity(secret:k)
+    }
+    func key(_ remote:Data,room:Data)throws->SymmetricKey {
+        let p=try Curve25519.KeyAgreement.PublicKey(rawRepresentation:remote)
+        let s=try secret.sharedSecretFromKeyAgreement(with:p)
+        return s.hkdfDerivedSymmetricKey(using:SHA256.self,salt:room,sharedInfo:Data("ryadom-relay-v1".utf8),outputByteCount:32)
+    }
+    func pack(_ packet:Packet,to peer:Data,room:Data)throws->RelayFrame {
+        let n=UUID()
+        let box=try ChaChaPoly.seal(JSONEncoder().encode(packet),using:key(peer,room:room),authenticating:pub+peer+Data(n.uuidString.utf8))
+        return RelayFrame(nonce:n,origin:pub,target:peer,payload:box.combined)
+    }
+    func unpack(_ f:RelayFrame,room:Data)throws->Packet? {
+        guard f.target==pub else{return nil}
+        let clear=try ChaChaPoly.open(ChaChaPoly.SealedBox(combined:f.payload),using:key(f.origin,room:room),authenticating:f.origin+pub+Data(f.nonce.uuidString.utf8))
+        return Packet.decode(clear)
+    }
+}
+

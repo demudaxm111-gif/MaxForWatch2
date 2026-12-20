@@ -34,13 +34,14 @@ struct Home: View {
                             Avatar(name:link.name)
                             VStack(alignment:.leading){
                                 Text(link.name).bold()
-                                Text("Мой код · "+link.tag).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                Text(link.relay==nil ? "Мой код · "+link.tag : "Режим цепочки").font(.caption.monospaced()).foregroundStyle(.secondary)
                             }
                             Spacer()
                             Button{nick=link.name;editing=true;link.stop()}label:{Image(systemName:"pencil")}.buttonStyle(.borderless)
                         }
-                        Toggle("Видимость рядом",isOn:Binding(get:{link.active},set:{ on in if on {link.start(link.name)} else {link.stop()} }))
+                        if link.relay == nil { Toggle("Видимость рядом",isOn:Binding(get:{link.active},set:{ on in if on {link.start(link.name)} else {link.stop()} })) }
                     }.listRowBackground(panel)
+                    RelayPanel()
                     if let p = link.connected {
                         Section("На связи"){
                             Button("Открыть чат"){link.path=[p.displayName]}
@@ -75,7 +76,7 @@ struct Home: View {
                                 HStack {
                                     Avatar(name:log.name)
                                     VStack(alignment:.leading){
-                                        Text(log.name).font(.headline)
+                                        Text((link.unread.contains(log.id) ? "● " : "")+log.name+(log.id.hasPrefix("mesh:") ? " · Цепочка" : "")).font(.headline)
                                         Text(log.messages.last?.body ?? "Новый чат").lineLimit(1).font(.subheadline).foregroundStyle(.secondary)
                                     }
                                 }
@@ -103,7 +104,7 @@ struct Chat:View {
     let id:String
     @EnvironmentObject var link:Link
     @State private var draft=""
-    var online:Bool {link.connected?.displayName == id}
+    var online:Bool {link.connected?.displayName == id || link.members[id] != nil}
     var messages:[Message]{link.logs[id]?.messages ?? []}
     var body: some View {
         VStack(spacing:0){
@@ -145,10 +146,51 @@ struct Chat:View {
             } else if let peer=link.peers.keys.first(where:{$0.displayName==id}),link.connected==nil {
                 Button(link.pending==nil ? "Подключиться":"Ждём ответа…"){link.invite(peer)}.disabled(link.pending != nil).padding()
             } else {Text("Нет соединения · история на iPhone").font(.footnote).foregroundStyle(.secondary).padding()}
-        }.background(ink).navigationBarTitleDisplayMode(.inline)
+        }.onAppear{link.unread.remove(id)}.background(ink).navigationBarTitleDisplayMode(.inline)
         .toolbar{
             ToolbarItem(placement:.principal){VStack{Text(link.logs[id]?.name ?? "").bold();Text(online ? "На связи":"Не в сети").font(.caption).foregroundStyle(online ? mintInk:Color.gray)}}
-            if online {ToolbarItem(placement:.topBarTrailing){Button{link.leave()}label:{Image(systemName:"phone.down.fill").foregroundStyle(.red)}}}
+            if link.connected?.displayName == id {ToolbarItem(placement:.topBarTrailing){Button{link.leave()}label:{Image(systemName:"phone.down.fill").foregroundStyle(.red)}}}
+        }
+    }
+}
+
+struct RelayPanel:View {
+    @EnvironmentObject var link:Link
+    @State private var room=""
+    @State private var open=false
+    var body:some View {
+        if let relay=link.relay {
+            Section {
+                Label("Цепочка включена",systemImage:"point.3.connected.trianglepath.dotted").foregroundStyle(mintInk)
+                Text("Мой код · "+Identity.label(relay.key.pub)).font(.caption.monospaced())
+                Text("Соседей: "+String(link.neighbors)+" · Передано пакетов: "+String(link.forwarded)).font(.caption)
+                if link.members.isEmpty {ProgressView("Ищем участников…")}
+                ForEach(link.members.values.sorted(by:{$0.name<$1.name})){m in
+                    Button{link.openMesh(m)}label:{
+                        HStack{
+                            Avatar(name:m.name)
+                            VStack(alignment:.leading){
+                                Text(m.name).foregroundStyle(.white).bold()
+                                Text(m.tag).font(.caption.monospaced())
+                                Text(m.hops==0 ? "Напрямую":"Через устройств: "+String(m.hops)).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if link.unread.contains(m.id){Image(systemName:"circle.fill").font(.caption)}
+                        }
+                    }
+                }
+                Button("Выйти из цепочки",role:.destructive){link.endRelay();link.start(link.name);room="";open=false}
+            } header:{Text("Ретрансляция")} footer:{Text("Сравните коды собеседников лично. Оставьте приложение открытым на всех телефонах. Поиск может занять до 30 секунд.")}
+            .listRowBackground(panel)
+        } else {
+            Section {
+                DisclosureGroup("Цепочка",isExpanded:$open){
+                    Text("Все участники вводят одинаковый код группы. Телефоны автоматически соединяются и передают чужие пакеты. Участники видят имена и коды. Прямой чат отключится.").font(.footnote).foregroundStyle(.secondary)
+                    TextField("Код группы · 8–32 знака",text:$room).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("Создать код"){room=String(UUID().uuidString.replacingOccurrences(of:"-",with:"").prefix(12)).lowercased()}
+                    Button("Включить цепочку"){link.beginRelay(room)}.disabled(!(8...32).contains(room.trimmingCharacters(in:.whitespacesAndNewlines).count))
+                }
+            }.listRowBackground(panel)
         }
     }
 }
