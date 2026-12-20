@@ -106,6 +106,7 @@ struct Home: View {
                 } label:{EmptyView()}.hidden()
             )
         }.navigationViewStyle(.stack)
+        .fullScreenCover(isPresented:Binding(get:{link.currentCall != .idle},set:{_ in})){CallPanel().environmentObject(link)}
         .alert("Запрос на общение",isPresented:$link.incoming){
             Button("Принять"){link.accept()}
             Button("Отклонить",role:.cancel){link.leave()}
@@ -154,6 +155,12 @@ struct Chat:View {
                 }.onAppear{DispatchQueue.main.async{proxy.scrollTo("end",anchor:.bottom)}}
                 .onChange(of:messages.count){_ in withAnimation{proxy.scrollTo("end",anchor:.bottom)}}
             }
+            if link.connected?.displayName == id {
+                Button{link.dialVoice()}label:{
+                    Label(link.radio?.hasVoice==true ? "Позвонить по Bluetooth":"Для звонка нужен Bluetooth и версия 1.3",systemImage:"phone.fill")
+                        .font(.footnote.bold()).padding(12).frame(maxWidth:.infinity).crystal()
+                }.disabled(link.radio?.hasVoice != true).padding(.horizontal)
+            }
             if online {
                 if !link.warning.isEmpty {Text(link.warning).foregroundStyle(.orange).font(.caption)}
                 if draft.count>2000 {Text("До 2000 символов").foregroundStyle(.orange)}
@@ -168,7 +175,7 @@ struct Chat:View {
         }.onAppear{link.unread.remove(id)}.background(Lagoon()).navigationBarTitleDisplayMode(.inline)
         .toolbar{
             ToolbarItem(placement:.principal){VStack{Text(link.logs[id]?.name ?? "").bold();Text(online ? (link.radioPeers>0 ? "Bluetooth · готов":"Ожидание Bluetooth"):"Не в сети").font(.caption).foregroundStyle(online ? mintInk:Color.gray)}}
-            ToolbarItem(placement:.navigationBarTrailing){if link.connected?.displayName == id {Button{link.leave()}label:{Image(systemName:"phone.down.fill").foregroundStyle(.red)}}}
+            ToolbarItem(placement:.navigationBarTrailing){if link.connected?.displayName == id {Button{link.leave()}label:{Image(systemName:"link.badge.minus").foregroundStyle(.red)}}}
         }
     }
 }
@@ -245,5 +252,49 @@ struct SignalLine:View {
                 .font(.subheadline.bold()).foregroundColor(link.radioPeers>0 ? mintInk : .white)
             Text("Перед блокировкой проверьте готовность на обоих iPhone. Не закрывайте приложение принудительно.").font(.caption).foregroundColor(.secondary)
         }.padding(14).frame(maxWidth:.infinity,alignment:.leading).crystal()
+    }
+}
+
+struct CallPanel:View {
+    @EnvironmentObject var link:Link
+    private var title:String {
+        switch link.currentCall {
+        case .calling:return "Вызов…"
+        case .ringing:return "Входящий звонок"
+        case .requesting:return "Доступ к микрофону"
+        case .live:return String(format:"%02d:%02d",link.seconds/60,link.seconds%60)
+        case .idle:return ""
+        }
+    }
+    private func key(_ symbol:String,_ text:String,_ tint:Color,_ action:@escaping()->Void)->some View {
+        Button(action:action){
+            VStack(spacing:9){
+                Image(systemName:symbol).font(.system(size:24,weight:.semibold)).foregroundColor(.white)
+                    .frame(width:64,height:64).background(tint,in:Circle())
+                Text(text).font(.caption).foregroundColor(.white)
+            }
+        }
+    }
+    var body:some View {
+        ZStack {
+            Lagoon()
+            VStack(spacing:16) {
+                Label("BLUETOOTH",systemImage:"waveform").font(.caption.bold()).foregroundStyle(mintInk).padding(14).crystal()
+                Spacer()
+                Text(String(link.caller.prefix(1)).uppercased()).font(.system(size:62,weight:.medium,design:.rounded))
+                    .frame(width:138,height:138).crystal(69)
+                Text(link.caller).font(.largeTitle.bold()).lineLimit(2)
+                Text(title).font(.title2.monospacedDigit()).foregroundColor(mintInk)
+                Spacer()
+                HStack(spacing:23) {
+                    if link.currentCall == .ringing {key("phone.fill","Принять",.green){link.answerVoice()}}
+                    if link.currentCall == .live {
+                        key(link.muted ? "mic.slash.fill":"mic.fill",link.muted ? "Включить":"Микрофон",link.muted ? .orange:panel){link.muted.toggle()}
+                        key(link.speaker ? "speaker.wave.3.fill":"speaker.fill","Динамик",link.speaker ? .blue:panel){link.switchSpeaker()}
+                    }
+                    key("phone.down.fill",link.currentCall == .ringing ? "Отклонить":"Завершить",.red){link.finishCall()}
+                }.padding(.bottom,30)
+            }.padding()
+        }.interactiveDismissDisabled()
     }
 }

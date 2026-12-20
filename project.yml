@@ -11,19 +11,20 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        MARKETING_VERSION: "1.2"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "1.3"
+        CURRENT_PROJECT_VERSION: "4"
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Рядом
-        CFBundleShortVersionString: "1.2"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "1.3"
+        CFBundleVersion: "4"
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         NSLocalNetworkUsageDescription: Для обнаружения собеседников и передачи сообщений между iPhone поблизости.
-        UIBackgroundModes: [bluetooth-central, bluetooth-peripheral]
+        UIBackgroundModes: [bluetooth-central, bluetooth-peripheral, audio]
+        NSMicrophoneUsageDescription: Для разговора по Bluetooth с собеседником из личного чата.
         NSBluetoothAlwaysUsageDescription: Для обмена сообщениями с ближайшими iPhone при заблокированном экране.
         NSBonjourServices: ["_ryadom-msg._tcp", "_ryadom-msg._udp", "_ryadom-hop._tcp", "_ryadom-hop._udp"]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]

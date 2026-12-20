@@ -5,6 +5,17 @@ import UserNotifications
 import UIKit
 
 final class Radio:NSObject,CBCentralManagerDelegate,CBPeripheralManagerDelegate,CBPeripheralDelegate {
+    private let voiceID=CBUUID(string:"150BB815-F319-4627-8E24-01EB0895167B")
+    private var voices=[UUID:CBCharacteristic]()
+    var audio:((Data)->Void)?
+    var hasVoice:Bool {voices.keys.contains{(peers[$0]?.maximumWriteValueLength(for:.withoutResponse) ?? 0)>=VoiceFrame.size+28}}
+    func sendVoice(_ data:Data){
+        guard !stopped,data.count==VoiceFrame.size,let sealed=try? ChaChaPoly.seal(data,using:key,authenticating:Data("speech".utf8)) else{return}
+        for (id,c) in voices {
+            guard let p=peers[id],p.canSendWriteWithoutResponse,p.maximumWriteValueLength(for:.withoutResponse)>=sealed.combined.count else{continue}
+            p.writeValue(sealed.combined,for:c,type:.withoutResponse)
+        }
+    }
     private let service:CBUUID
     private let channel=CBUUID(string:"1325D8F3-273C-4563-9210-F1A146847734")
     private let key:SymmetricKey
@@ -26,18 +37,18 @@ final class Radio:NSObject,CBCentralManagerDelegate,CBPeripheralManagerDelegate,
         server=CBPeripheralManager(delegate:self,queue:.main)
     }
     func stop(){
-        stopped=true;receive=nil;changed=nil
+        stopped=true;audio=nil;receive=nil;changed=nil
         if central.state == .poweredOn {
             central.stopScan()
             for p in peers.values {central.cancelPeripheralConnection(p)}
         }
         if server.state == .poweredOn {server.stopAdvertising();server.removeAllServices()}
-        peers=[:];chars=[:];queues=[:];inbox=[:]
+        peers=[:];voices=[:];chars=[:];queues=[:];inbox=[:]
     }
     func peripheralManagerDidUpdateState(_ m:CBPeripheralManager){
         guard !stopped,m.state == .poweredOn else{return}
         let svc=CBMutableService(type:service,primary:true)
-        svc.characteristics=[CBMutableCharacteristic(type:channel,properties:.write,value:nil,permissions:.writeable)]
+        svc.characteristics=[CBMutableCharacteristic(type:channel,properties:.write,value:nil,permissions:.writeable),CBMutableCharacteristic(type:voiceID,properties:.writeWithoutResponse,value:nil,permissions:.writeable)]
         m.add(svc)
     }
     func peripheralManager(_ m:CBPeripheralManager,didAdd svc:CBService,error:Error?){
@@ -46,7 +57,7 @@ final class Radio:NSObject,CBCentralManagerDelegate,CBPeripheralManagerDelegate,
     func centralManagerDidUpdateState(_ m:CBCentralManager){
         guard !stopped else{return}
         if m.state == .poweredOn {m.scanForPeripherals(withServices:[service])}
-        else {peers=[:];chars=[:];queues=[:];changed?(0)}
+        else {peers=[:];voices=[:];chars=[:];queues=[:];changed?(0)}
     }
     func centralManager(_ m:CBCentralManager,didDiscover p:CBPeripheral,advertisementData:[String:Any],rssi RSSI:NSNumber){
         guard !stopped,peers.count<6,peers[p.identifier]==nil else{return}
@@ -59,7 +70,7 @@ final class Radio:NSObject,CBCentralManagerDelegate,CBPeripheralManagerDelegate,
     func centralManager(_ m:CBCentralManager,didDisconnectPeripheral p:CBPeripheral,error:Error?){lost(p)}
     private func lost(_ p:CBPeripheral){
         let id=p.identifier
-        peers[id]=nil;chars[id]=nil;queues[id]=nil;changed?(count)
+        peers[id]=nil;voices[id]=nil;chars[id]=nil;queues[id]=nil;changed?(count)
         DispatchQueue.main.asyncAfter(deadline:.now()+3){[weak self] in
             guard let self,!self.stopped,self.central.state == .poweredOn else{return}
             self.central.stopScan();self.central.scanForPeripherals(withServices:[self.service])
@@ -67,10 +78,11 @@ final class Radio:NSObject,CBCentralManagerDelegate,CBPeripheralManagerDelegate,
     }
     func peripheral(_ p:CBPeripheral,didDiscoverServices error:Error?){
         guard let svc=p.services?.first(where:{$0.uuid==service}) else{central.cancelPeripheralConnection(p);return}
-        p.discoverCharacteristics([channel],for:svc)
+        p.discoverCharacteristics([channel,voiceID],for:svc)
     }
     func peripheral(_ p:CBPeripheral,didDiscoverCharacteristicsFor svc:CBService,error:Error?){
         guard let c=svc.characteristics?.first(where:{$0.uuid==channel}) else{central.cancelPeripheralConnection(p);return}
+        voices[p.identifier]=svc.characteristics?.first(where:{$0.uuid==voiceID})
         chars[p.identifier]=c;changed?(count)
     }
     func send(_ d:Data)->Bool {
@@ -97,6 +109,16 @@ final class Radio:NSObject,CBCentralManagerDelegate,CBPeripheralManagerDelegate,
     }
     func peripheralManager(_ m:CBPeripheralManager,didReceiveWrite requests:[CBATTRequest]){
         guard let first=requests.first else{return}
+        if first.characteristic.uuid==voiceID {
+            guard !stopped,let audio else{return}
+            for r in requests where r.characteristic.uuid==voiceID {
+                guard let d=r.value,d.count==VoiceFrame.size+28,
+                      let box=try? ChaChaPoly.SealedBox(combined:d),
+                      let clear=try? ChaChaPoly.open(box,using:key,authenticating:Data("speech".utf8)) else{continue}
+                audio(clear)
+            }
+            return
+        }
         guard !stopped, requests.allSatisfy({$0.characteristic.uuid==channel && $0.value != nil && $0.offset==0}) else{m.respond(to:first,withResult:.requestNotSupported);return}
         m.respond(to:first,withResult:.success)
         for r in requests {

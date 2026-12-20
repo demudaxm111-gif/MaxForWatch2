@@ -3,6 +3,17 @@ import Combine
 import MultipeerConnectivity
 
 final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyServiceBrowserDelegate, MCNearbyServiceAdvertiserDelegate {
+    @Published var currentCall:CallState = .idle
+    @Published var muted=false
+    @Published var speaker=false
+    @Published var seconds=0
+    var voiceSeq:UInt32=0
+    var lastSeq:UInt32?
+    var lastVoice:TimeInterval=0
+    var callID=UUID()
+    var recentCalls=[UUID]()
+    var sound:VoiceIO?
+    var callTimer:Timer?
     @Published var relay:Relay?
     @Published var members=[String:Member]()
     @Published var unread=Set<String>()
@@ -28,9 +39,15 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
     func prepareRadio(_ p:MCPeerID,_ data:Data){
         guard data.count==32,radio==nil else{return}
         let r=Radio(seed:data);radio=r
-        r.changed={ [weak self] n in self?.radioPeers=n }
+        r.changed={ [weak self] n in
+            self?.radioPeers=n
+            if n==0 {self?.finishCall("Bluetooth отключён",notify:false)}
+        }
+        r.audio={ [weak self] d in self?.takeVoice(d) }
         r.receive={ [weak self] d in
-            guard let self,self.connected==p,let packet=Packet.decode(d) else{return}
+            guard let self,self.connected==p else{return}
+            if d.count<256,let signal=try? JSONDecoder().decode(VoiceSignal.self,from:d) {self.signal(signal);return}
+            guard let packet=Packet.decode(d) else{return}
             self.acceptDirect(packet,p,viaRadio:true)
         }
     }
@@ -109,6 +126,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
         advertiser = nil;browser = nil;active = false;peers = [:];leave()
     }
     func leave(){
+        finishCall()
         radio?.stop();radio=nil;radioPeers=0
         answer?(false,nil);answer = nil;incoming = false
         session?.delegate = nil;session?.disconnect();session = nil
