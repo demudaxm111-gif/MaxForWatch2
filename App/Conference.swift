@@ -8,6 +8,7 @@ struct TalkPresence:Codable {
     let name:String
     let joined:Bool
     let muted:Bool
+    var ptt:Bool?=nil
 }
 struct TalkMember {
     let info:TalkPresence
@@ -24,15 +25,15 @@ extension Relay {
         return Data([0xA6])+sealed.combined
     }
     func presence(_ joined:Bool){
-        guard let owner,let data=try? JSONEncoder().encode(TalkPresence(token:owner.callID,name:name,joined:joined,muted:owner.muted)),let d=wire(Data([1])+data) else{return}
+        guard let owner,let data=try? JSONEncoder().encode(TalkPresence(token:owner.callID,name:name,joined:joined,muted:owner.muted,ptt:owner.walkie)),let d=wire(Data([owner.walkie ? 3:1])+data) else{return}
         for (peer,s) in links where s.connectedPeers.contains(peer) {
             try? s.send(d,toPeers:[peer],with:.reliable)
         }
     }
     func sendAudio(_ frame:VoiceFrame) {
-        guard !talkers.isEmpty,let data=wire(Data([2])+frame.data) else{return}
+        guard let owner,!talkers.isEmpty,let data=wire(Data([owner.walkie ? 4:2])+frame.data) else{return}
         let now=ProcessInfo.processInfo.systemUptime
-        for (peer,m) in talkers where now-m.heard<8 {
+        for (peer,m) in talkers where now-m.heard<8 && (m.info.ptt ?? false)==owner.walkie {
             guard let s=links[peer],s.connectedPeers.contains(peer) else{continue}
             try? s.send(data,toPeers:[peer],with:.unreliable)
         }
@@ -40,8 +41,8 @@ extension Relay {
     func receiveTalk(_ d:Data,from p:MCPeerID){
         guard let owner,d.count<=1024,let box=try? ChaChaPoly.SealedBox(combined:Data(d.dropFirst())),
               let clear=try? ChaChaPoly.open(box,using:talkKey),let type=clear.first else{return}
-        if type==1 {
-            guard let v=try? JSONDecoder().decode(TalkPresence.self,from:clear.dropFirst()),v.name.count<=24,!v.name.isEmpty else{return}
+        if type==1 || type==3 {
+            guard let v=try? JSONDecoder().decode(TalkPresence.self,from:clear.dropFirst()),(v.ptt ?? false)==(type==3),v.name.count<=24,!v.name.isEmpty else{return}
             if !v.joined {
                 if talkers[p]?.info.token==v.token {removeTalker(p)}
                 return
@@ -53,8 +54,8 @@ extension Relay {
             talkers[p]=TalkMember(info:v,slot:slot,heard:ProcessInfo.processInfo.systemUptime)
             refreshPeople()
             if changed && owner.inRoom && owner.currentCall == .live {presence(true)}
-        } else if type==2,owner.inRoom,owner.currentCall == .live,
-                  let m=talkers[p],let frame=VoiceFrame.parse(Data(clear.dropFirst())),frame.call==m.info.token {
+        } else if type==(owner.walkie ? 4:2),owner.inRoom,owner.currentCall == .live,
+                  let m=talkers[p],(m.info.ptt ?? false)==owner.walkie,let frame=VoiceFrame.parse(Data(clear.dropFirst())),frame.call==m.info.token {
             owner.sound?.channels[m.slot].enqueue(frame)
         }
     }
@@ -63,7 +64,8 @@ extension Relay {
         refreshPeople()
     }
     func refreshPeople(){
-        owner?.people=talkers.values.sorted{$0.slot<$1.slot}.map{($0.info.muted ? "◌ ":"")+$0.info.name}
+        owner?.walkers=talkers.values.filter{$0.info.ptt==true}.sorted{$0.slot<$1.slot}.map{($0.info.muted ? "":"🎙 ")+$0.info.name}
+        owner?.people=talkers.values.filter{$0.info.ptt != true}.sorted{$0.slot<$1.slot}.map{($0.info.muted ? "◌ ":"")+$0.info.name}
     }
     func expireTalkers(){
         let now=ProcessInfo.processInfo.systemUptime
@@ -72,18 +74,18 @@ extension Relay {
 }
 
 extension Link {
-    func joinConference(){
+    func joinConference(ptt:Bool=false){
         guard currentCall == .idle,let relay,neighbors>0 else {warning="Нужен хотя бы один сосед с прямой связью.";return}
-        currentCall = .requesting;inRoom=true;caller="Общий звонок";callID=UUID()
+        walkie=ptt;gate.update(false);currentCall = .requesting;inRoom=true;caller=ptt ? "Рация":"Общий звонок";callID=UUID()
         let id=callID
         AVAudioSession.sharedInstance().requestRecordPermission{[weak self,weak relay] permitted in
             DispatchQueue.main.async {
                 guard let self,let relay,self.relay===relay,self.callID==id,self.inRoom else{return}
                 guard permitted else{self.finishCall("Разреши микрофон в настройках iPhone.");return}
                 let io=VoiceIO()
-                self.sound=io;self.muted=false;self.speaker=false;self.seconds=0;self.voiceSeq=0;self.warning=""
+                self.sound=io;self.muted=ptt;self.speaker=false;self.seconds=0;self.voiceSeq=0;self.warning=""
                 do {
-                    try io.start(group:true,onStop:{[weak self] in
+                    try io.start(group:true,gate:ptt ? self.gate:nil,onStop:{[weak self] in
                         if self?.callID==id {self?.finishCall("Звонок прерван")}
                     }){[weak self,weak relay] data in
                         guard let self,let relay,self.callID==id,self.currentCall == .live,!self.muted else{return}

@@ -38,7 +38,7 @@ final class VoiceIO {
     private var tapped=false
 
     private var token:NSObjectProtocol?
-    func start(group:Bool=false,onStop:@escaping()->Void,send:@escaping(Data)->Void)throws {
+    func start(group:Bool=false,gate:PushGate?=nil,onStop:@escaping()->Void,send:@escaping(Data)->Void)throws {
         let session=AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord,mode:.voiceChat,options:[.allowBluetoothHFP])
         try session.setPreferredIOBufferDuration(0.02)
@@ -58,10 +58,16 @@ final class VoiceIO {
         engine.connect(player,to:engine.mainMixerNode,format:format)
         if group {player.volume=0.65}
         }
+        var previous:UUID?
         input.installTap(onBus:0,bufferSize:AVAudioFrameCount(source.sampleRate*0.02),format:source){ buffer,_ in
+            let ticket=gate?.ticket()
+            if gate != nil {
+                guard ticket != nil else{return}
+                if previous != ticket {capture.samples.removeAll();capture.codec=SpeechCodec();capture.converter.reset();previous=ticket}
+            }
             capture.convert(buffer){ frame in
                 let t=ProcessInfo.processInfo.systemUptime
-                DispatchQueue.main.async {if ProcessInfo.processInfo.systemUptime-t<0.24 {send(frame)}}
+                DispatchQueue.main.async {if ProcessInfo.processInfo.systemUptime-t<0.24, ticket.map({gate?.allows($0)==true}) ?? true {send(frame)}}
             }
         }
         tapped=true
@@ -181,7 +187,7 @@ extension Link {
     func finishCall(_ reason:String="",notify:Bool=true){
         if !inRoom {stopCamera();theirImage=nil}
         guard currentCall != .idle else{return}
-        if inRoom {relay?.presence(false);inRoom=false}
+        if inRoom {gate.update(false);relay?.presence(false);inRoom=false;walkie=false;muted=false}
         else if notify {_=control(.hangup,callID)}
         clearRing()
         recentCalls.append(callID);if recentCalls.count>32 {recentCalls.removeFirst()}

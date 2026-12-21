@@ -163,11 +163,7 @@ struct Chat:View {
                 .onChange(of:messages.count){_ in withAnimation{proxy.scrollTo("end",anchor:.bottom)}}
             }
             if link.relay?.roomID==id {
-                Button{link.joinConference()}label:{
-                    Label(link.people.isEmpty ? "Начать общий звонок":"Войти в звонок · "+String(link.people.count),systemImage:"phone.fill")
-                        .font(.subheadline.bold()).padding(12).frame(maxWidth:.infinity).crystal()
-                }.disabled(link.neighbors==0).padding(.horizontal)
-                Text(link.neighbors==0 ? "Нужна прямая связь с участниками":"Микрофон включится при входе · Только ближайшие участники").font(.caption2).foregroundColor(.secondary)
+                RoomControls()
             }
             if link.connected?.displayName == id {
                 Button{link.dialVoice()}label:{
@@ -178,7 +174,7 @@ struct Chat:View {
             if online {
                 if !link.warning.isEmpty {Text(link.warning).foregroundStyle(.orange).font(.caption)}
                 if draft.count>2000 {Text("До 2000 символов").foregroundStyle(.orange)}
-                PartyButton(chat:id)
+                HStack{PartyButton(chat:id);CinemaButton(chat:id)}
                 FlightBar(id:id)
                 HStack(alignment:.bottom){
                     Toolbox(id:id)
@@ -288,6 +284,7 @@ struct CallPanel:View {
         case .idle:return ""
         }
     }
+    private var participants:[String] {link.walkie ? link.walkers:link.people}
     private func key(_ symbol:String,_ text:String,_ tint:Color,_ action:@escaping()->Void)->some View {
         Button(action:action){
             VStack(spacing:9){
@@ -305,19 +302,20 @@ struct CallPanel:View {
                 Spacer()
                 if link.inRoom {
                     Image(systemName:"person.3.fill").font(.system(size:42)).foregroundColor(mintInk)
-                    Text(link.people.isEmpty ? "Ждём участников…":link.people.joined(separator:" · ")).font(.headline).multilineTextAlignment(.center).lineLimit(4)
+                    Text(participants.isEmpty ? "Ждём участников…":participants.joined(separator:" · ")).font(.headline).multilineTextAlignment(.center).lineLimit(4)
                 } else if link.currentCall == .live {VideoPane()} else {
                 Text(String(link.caller.prefix(1)).uppercased()).font(.system(size:62,weight:.medium,design:.rounded))
                     .frame(width:138,height:138).crystal(69)
                 }
                 Text(link.caller).font(.largeTitle.bold()).lineLimit(2)
                 Text(title).font(.title2.monospacedDigit()).foregroundColor(mintInk)
-                if link.currentCall == .live {Text(link.inRoom ? "В разговоре: "+String(link.people.count+1):link.voiceStatus).font(.caption.monospacedDigit()).foregroundColor(.secondary)}
+                if link.currentCall == .live {Text(link.inRoom ? "В разговоре: "+String(participants.count+1):link.voiceStatus).font(.caption.monospacedDigit()).foregroundColor(.secondary)}
                 Spacer()
+                if link.walkie && link.currentCall == .live {PushButton()}
                 HStack(spacing:23) {
                     if link.currentCall == .ringing {key("phone.fill","Принять",.green){link.answerVoice()}}
                     if link.currentCall == .live {
-                        key(link.muted ? "mic.slash.fill":"mic.fill",link.muted ? "Включить":"Микрофон",link.muted ? .orange:panel){link.muted.toggle();if link.muted {link.radio?.resetVoice()}}
+                        if !link.walkie {key(link.muted ? "mic.slash.fill":"mic.fill",link.muted ? "Включить":"Микрофон",link.muted ? .orange:panel){link.muted.toggle();if link.muted {link.radio?.resetVoice()}}}
                         key(link.speaker ? "speaker.wave.3.fill":"speaker.fill","Динамик",link.speaker ? .blue:panel){link.switchSpeaker()}
                     }
                     key("phone.down.fill",link.currentCall == .ringing ? "Отклонить":"Завершить",.red){link.finishCall()}

@@ -13,7 +13,7 @@ jobs:
       - run: |
           set -eo pipefail
           say -o /tmp/phrase.aiff "Can you hear me? One two three. Testing a nearby phone call over Bluetooth."
-          (echo 'import AVFoundation'; sed -n '/^final class Capture {/,/^}/p' App/Voice.swift; cat App/Model.swift; echo; cat App/VoiceCodec.swift; echo; cat App/PlayRules.swift; echo; cat Tests.swift) >/tmp/check.swift
+          (echo 'import AVFoundation'; sed -n '/^final class Capture {/,/^}/p' App/Voice.swift; cat App/Model.swift; echo; cat App/VoiceCodec.swift; echo; cat App/PlayRules.swift; echo; cat App/MediaRules.swift; echo; cat Tests.swift) >/tmp/check.swift
           swift /tmp/check.swift
           command -v xcodegen || brew install xcodegen
           mkdir -p App/Assets.xcassets/AppIcon.appiconset
@@ -27,9 +27,9 @@ jobs:
           mkdir Payload
           ditto out/Build/Products/Release-iphoneos/Ryadom.app Payload/Ryadom.app
           test -x Payload/Ryadom.app/Ryadom
-          zip -qry Ryadom-1.7.ipa Payload
-          shasum -a 256 Ryadom-1.7.ipa
+          zip -qry Ryadom-1.8.ipa Payload
+          shasum -a 256 Ryadom-1.8.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: Ryadom-IPA
-          path: Ryadom-1.7.ipa
+          path: Ryadom-1.8.ipa

@@ -217,3 +217,23 @@ func check17(){
     print("PASS: Ryadom 1.7 five game engines and filtered player views")
 }
 check17()
+
+func verifyMedia18() throws {
+    let gate=PushGate()
+    precondition(gate.ticket()==nil)
+    gate.update(true)
+    let held=gate.ticket()!
+    precondition(gate.allows(held))
+    gate.update(false)
+    precondition(!gate.allows(held))
+    gate.update(true)
+    precondition(!gate.allows(held))
+    let start=CinemaNotice(room:UUID(),digest:String(repeating:"a",count:64),sequence:1,position:0,playing:false,duration:200)
+    let play=CinemaNotice(room:start.room,digest:start.digest,sequence:2,position:45,playing:true,duration:200)
+    let wrong=CinemaNotice(room:start.room,digest:start.digest,sequence:3,position:500,playing:false,duration:200)
+    let restored=try JSONDecoder().decode(CinemaNotice.self,from:JSONEncoder().encode(play))
+    precondition(restored.follows(start) && !start.follows(play) && !wrong.valid && !play.follows(play))
+    precondition(play.needsSeek(42) && !play.needsSeek(45.2))
+    print("PASS: PTT release, stale audio, cinema sync, bounds and ordering")
+}
+try verifyMedia18()

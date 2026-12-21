@@ -10,6 +10,7 @@ struct Side:Codable {
     var state:Party?=nil
     var action:PlayAction?=nil
     var profile:Persona?=nil
+    var cinema:CinemaNotice?=nil
 }
 struct Offer {
     let chat:String
@@ -52,6 +53,15 @@ extension Link {
     }
     func receiveSide(_ data:Data,_ peer:String){
         guard data.count<=35500,let msg=try? JSONDecoder().decode(Side.self,from:data) else{return}
+        if msg.op=="cinema",let movie=msg.cinema,movie.valid {
+            guard !msg.group || (relay != nil && members[peer] != nil) else{return}
+            let chat=msg.group ? relay!.roomID:peer
+            if let old=screening,old.host==peer && old.notice.room==movie.room {
+                guard old.chat==chat,movie.follows(old.notice) else{return}
+            } else if movie.closed || screening?.locked==true {return}
+            screening=Screening(host:peer,chat:chat,notice:movie,locked:screening?.locked ?? false)
+            return
+        }
         if msg.op=="profile",let p=msg.profile,p.valid {
             profiles[peer]=p
             if profiles.count<120 {UserDefaults.standard.set(try? JSONEncoder().encode(profiles),forKey:"friends17")}

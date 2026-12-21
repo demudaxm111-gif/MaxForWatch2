@@ -37,6 +37,10 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
     var callTimer:Timer?
     @Published var boardID:UUID?
     @Published var inRoom=false
+    @Published var walkie=false
+    @Published var walkers=[String]()
+    let gate=PushGate()
+    @Published var screening:Screening?
     @Published var people=[String]()
     @Published var relay:Relay?
     @Published var members=[String:Member]()
@@ -52,7 +56,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
     func endRelay(){
         if relay != nil {closeParty();offer=nil;joining=nil;announced.removeAll()}
         if inRoom {finishCall()}
-        people=[];relay?.stop();relay=nil;members=[:];neighbors=0;forwarded=0
+        people=[];walkers=[];screening=nil;relay?.stop();relay=nil;members=[:];neighbors=0;forwarded=0
     }
     func openMesh(_ m:Member){
         var log=logs[m.id] ?? ThreadLog(id:m.id,name:m.name)
@@ -154,6 +158,7 @@ final class Link: NSObject, ObservableObject, MCSessionDelegate, MCNearbyService
         advertiser = nil;browser = nil;active = false;peers = [:];leave()
     }
     func leave(){
+        screening=nil
         if relay==nil {closeParty();offer=nil;joining=nil;announced.removeAll()}
         finishCall()
         radio?.stop();radio=nil;radioPeers=0
