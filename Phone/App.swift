@@ -1,53 +1,62 @@
 import SwiftUI
-import WatchConnectivity
-import YouTubeKit
 
-final class Relay:NSObject,WCSessionDelegate,ObservableObject {
- @Published var status="Подключение…"
- override init(){
-  super.init()
-  if WCSession.isSupported(){ WCSession.default.delegate=self; WCSession.default.activate() }
- }
- func session(_ session:WCSession,activationDidCompleteWith state:WCSessionActivationState,error:Error?){
-  DispatchQueue.main.async { self.status = state == .activated ? (session.isWatchAppInstalled ? "Часы подключены к приложению" : "Установи приложение на часы") : "Проверь подключение часов" }
- }
- func sessionDidBecomeInactive(_ session:WCSession){}
- func sessionDidDeactivate(_ session:WCSession){ session.activate() }
- func sessionWatchStateDidChange(_ session:WCSession){ self.session(session,activationDidCompleteWith:session.activationState,error:nil) }
- func session(_ session:WCSession,didReceiveMessage message:[String:Any],replyHandler:@escaping ([String:Any])->Void){
-  guard let id=message["id"] as? String, id.range(of:"^[A-Za-z0-9_-]{11}$",options:.regularExpression) != nil else {replyHandler(["error":true]);return}
-  Task {
-   do {
-    let streams=try await YouTube(videoID:id,methods:[.local]).streams
-    let playable=streams.filterVideoAndAudio().filter { $0.isNativelyPlayable && $0.url.scheme == "https" && ($0.url.host?.hasSuffix(".googlevideo.com") ?? false) }
-    if let stream=playable.min(by:{ abs(($0.videoResolution ?? 999)-360) < abs(($1.videoResolution ?? 999)-360) }) {
-     replyHandler(["url":stream.url.absoluteString]);return
+@main struct PocketAI:App {
+    @StateObject private var bridge=Bridge()
+    var body:some Scene {
+        WindowGroup {
+            TabView {
+                Setup().environmentObject(bridge).tabItem{Label("Настройка",systemImage:"applewatch")}
+                Screen().tabItem{Label("Чат",systemImage:"bubble.left.fill")}
+            }.tint(.mint).preferredColorScheme(.dark)
+        }
     }
-   } catch {}
-   replyHandler(["error":true])
-  }
- }
 }
-@main struct PhoneApp:App {
- @StateObject var relay=Relay()
- @State private var url=""
- @State private var note=""
- var body:some Scene {
-  WindowGroup {
-   NavigationStack {
-    Form {
-     Section { Label(relay.status,systemImage:"applewatch").foregroundStyle(.orange) } footer:{Text("Оставь iPhone рядом с часами. Для просмотра нужен интернет. Некоторые ролики могут быть недоступны.")}
-     Section("На часы") {
-      TextField("Ссылка YouTube",text:$url).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-      Button("Передать ссылку") {
-       guard let id=Clip.parse(url) else {note="Проверь ссылку";return}
-       do {try WCSession.default.updateApplicationContext(["clip":id]);note="Ссылка подготовлена для часов";url=""} catch {note="Открой приложение на часах"}
-      }
-      if !note.isEmpty { Text(note).font(.footnote) }
-     }
-     Section { Text("Открой WristPlay на часах. Найди ролик голосом или выбери «С iPhone». Нажми на видео для запуска.").font(.callout) }
-    }.navigationTitle("WristPlay").tint(.orange)
-   }.preferredColorScheme(.dark)
-  }
- }
+struct Setup:View {
+    @EnvironmentObject var bridge:Bridge
+    @State private var key=""
+    @State private var saved=Vault.read() != nil
+    @State private var checking=false
+    @State private var info=""
+    var body:some View {
+        NavigationStack {
+            List {
+                Section {
+                    Label("WristAI",systemImage:"sparkles").font(.largeTitle.bold()).foregroundStyle(.mint)
+                    Text("Русский помощник для Apple Watch").font(.headline)
+                    Label(bridge.status,systemImage:"applewatch")
+                    Text("Интернет нужен на iPhone. Держи его рядом с часами. Для первого запроса открой приложение на обоих устройствах.").font(.footnote)
+                }
+                Section("GigaChat · для физлиц") {
+                    Link("1. Создать бесплатный проект",destination:URL(string:"https://developers.sber.ru/docs/ru/gigachat/individuals-quickstart")!)
+                    Text("Выбери Freemium. Скопируй ключ авторизации целиком. Используется GigaChat-2 из лимита Lite. Это отдельный сервис, подписка ChatGPT не нужна.")
+                    SecureField("2. Ключ авторизации",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(checking)
+                    Button(checking ? "Проверка…":"Проверить и сохранить"){
+                        let raw=key.trimmingCharacters(in:.whitespacesAndNewlines)
+                        let clean=raw.hasPrefix("Basic ") ? String(raw.dropFirst(6)):raw
+                        guard clean.count<4096,Data(base64Encoded:clean) != nil,!clean.isEmpty else{info=Problem.auth.rawValue;return}
+                        checking=true
+                        Task { @MainActor in
+                            defer {checking=false}
+                            do {
+                                _=try await Giga.shared.token(clean)
+                                guard Vault.save(clean) else{info="Не удалось записать ключ";return}
+                                key="";saved=true;info="Готово. Задай вопрос на часах или во вкладке «Чат»."
+                            } catch {info=(error as? Problem)?.rawValue ?? "Не удалось проверить ключ. Проверь интернет или повтори позже."}
+                        }
+                    }.disabled(key.isEmpty || checking)
+                    if !info.isEmpty {Text(info)}
+                    if saved {
+                        Label("Ключ в связке ключей iPhone",systemImage:"checkmark.shield.fill").foregroundStyle(.mint)
+                        Button("Удалить ключ",role:.destructive){
+                            if Vault.remove(){key="";saved=false;info="Ключ удалён с iPhone"}
+                        }.disabled(checking)
+                    }
+                }
+                Section("Конфиденциальность"){
+                    Text("При проверке ключ передаётся серверу авторизации GigaChat. Часы не получают ключ. Сервис обрабатывает вопрос и до трёх последних пар сообщений. История на часах и телефоне раздельная.")
+                    Link("Лимиты GigaChat",destination:URL(string:"https://developers.sber.ru/docs/ru/gigachat/tariffs/individual-tariffs")!)
+                }
+            }
+        }
+    }
 }

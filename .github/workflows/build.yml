@@ -1,7 +1,7 @@
-name: WristPlay
+name: WristAI
 on:
   push:
-    branches: [wrist-video]
+    branches: [wrist-ai]
 permissions:
   contents: read
 jobs:
@@ -13,19 +13,19 @@ jobs:
       - run: |
           set -eo pipefail
           command -v xcodegen || brew install xcodegen
-          (cat Shared/Clip.swift; echo; cat Tests.swift) >/tmp/tests.swift
+          (cat Shared/Chat.swift; echo; cat Shared/API.swift; echo; cat Tests.swift) >/tmp/tests.swift
           swift /tmp/tests.swift
           swift Icon.swift
           bash generate-icons.sh
           xcodegen generate
-          xcodebuild -quiet -project WristPlay.xcodeproj -scheme WristPlay -destination 'generic/platform=iOS' -configuration Release -derivedDataPath out CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -quiet -project WristAI.xcodeproj -scheme WristAI -destination 'generic/platform=iOS' -configuration Release -derivedDataPath out CODE_SIGNING_ALLOWED=NO build
           mkdir Payload
-          ditto out/Build/Products/Release-iphoneos/WristPlay.app Payload/WristPlay.app
-          test -x Payload/WristPlay.app/Watch/WristPlayWatch.app/WristPlayWatch
-          cp NOTICE.txt Payload/WristPlay.app/NOTICE.txt
-          zip -qry WristPlay-1.0.ipa Payload
-          shasum -a 256 WristPlay-1.0.ipa
+          ditto out/Build/Products/Release-iphoneos/WristAI.app Payload/WristAI.app
+          test -x Payload/WristAI.app/Watch/WristAIWatch.app/WristAIWatch
+          cp NOTICE.txt Payload/WristAI.app/NOTICE.txt
+          zip -qry WristAI-1.0.ipa Payload
+          shasum -a 256 WristAI-1.0.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: WristPlay-IPA
-          path: WristPlay-1.0.ipa
+          name: WristAI-IPA
+          path: WristAI-1.0.ipa

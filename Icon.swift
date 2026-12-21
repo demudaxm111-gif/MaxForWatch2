@@ -1,22 +1,23 @@
 import AppKit
-let img = NSImage(size:NSSize(width:1024,height:1024))
+let img=NSImage(size:NSSize(width:1024,height:1024))
 img.lockFocus()
-NSGradient(starting:NSColor(red:0.9,green:0.02,blue:0.27,alpha:1),ending:NSColor(red:1,green:0.38,blue:0.12,alpha:1))!.draw(in:NSRect(x:0,y:0,width:1024,height:1024),angle:65)
-NSColor.white.setStroke()
-let p=NSBezierPath()
-p.move(to:NSPoint(x:420,y:325))
-p.line(to:NSPoint(x:420,y:699))
-p.line(to:NSPoint(x:722,y:512))
-p.close()
-p.lineJoinStyle = .round
-p.lineWidth=54
-p.stroke()
-NSColor.white.setFill()
-p.fill()
-let arc=NSBezierPath()
-arc.appendArc(withCenter:NSPoint(x:512,y:512),radius:359,startAngle:42,endAngle:318)
-arc.lineWidth=46
-arc.lineCapStyle = .round
-arc.stroke()
+NSGradient(starting:NSColor(red:0.03,green:0.055,blue:0.15,alpha:1),ending:NSColor(red:0.17,green:0.10,blue:0.53,alpha:1))!.draw(in:NSRect(x:0,y:0,width:1024,height:1024),angle:48)
+func star(_ x:CGFloat,_ y:CGFloat,_ r:CGFloat,_ color:NSColor){
+ let p=NSBezierPath()
+ p.move(to:NSPoint(x:x,y:y+r))
+ for i in 0...3 {
+  let a=CGFloat(i)*CGFloat.pi/2
+  func at(_ u:CGFloat,_ v:CGFloat)->NSPoint{ NSPoint(x:x+r*(u*cos(a)+v*sin(a)),y:y+r*(v*cos(a)-u*sin(a))) }
+  p.curve(to:at(1,0),controlPoint1:at(0.13,0.27),controlPoint2:at(0.27,0.13))
+ }
+ color.setFill();p.fill()
+}
+let ice=NSColor(red:0.35,green:0.97,blue:0.93,alpha:1)
+let bubble=NSBezierPath()
+bubble.appendArc(withCenter:NSPoint(x:495,y:519),radius:301,startAngle:67,endAngle:218)
+bubble.line(to:NSPoint(x:220,y:183));bubble.line(to:NSPoint(x:385,y:239))
+bubble.appendArc(withCenter:NSPoint(x:495,y:519),radius:301,startAngle:249,endAngle:380)
+bubble.lineCapStyle = .round;bubble.lineJoinStyle = .round;bubble.lineWidth=57;ice.setStroke();bubble.stroke()
+star(490,515,214,.white);star(753,783,108,ice)
 img.unlockFocus()
 try NSBitmapImageRep(data:img.tiffRepresentation!)!.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:"Icon.png"))
