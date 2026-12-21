@@ -239,7 +239,7 @@ struct RelayPanel:View {
     }
 }
 
-private struct Lagoon:View {
+struct Lagoon:View {
     var body:some View {
         ZStack {
             LinearGradient(colors:[Color(red:0.03,green:0.19,blue:0.24),ink,Color(red:0.06,green:0.05,blue:0.17)],startPoint:.topLeading,endPoint:.bottomTrailing)
