@@ -6,7 +6,7 @@
 
 #import <AudioToolbox/AudioToolbox.h>
 #include "voice.h"
-static BOOL prefix9(NSData *d,const char *prefix){const uint8_t *b=d.bytes;return d.length>=3&&b[0]==prefix[0]&&b[1]==prefix[1]&&b[2]==prefix[2];}
+static BOOL prefix9(NSData *d,const char *prefix){const uint8_t *b=d.bytes;return d.length>=3&&b[0]==(uint8_t)prefix[0]&&b[1]==(uint8_t)prefix[1]&&b[2]==(uint8_t)prefix[2];}
 static const char *sig9="P9S",*audio9="P9A";
 static void capture9(void *,AudioQueueRef,AudioQueueBufferRef,const AudioTimeStamp *,UInt32,const AudioStreamPacketDescription *);
 static void play9(void *,AudioQueueRef,AudioQueueBufferRef);
