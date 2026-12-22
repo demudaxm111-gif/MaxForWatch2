@@ -10,3 +10,8 @@ linker=$(xcrun -f ld-classic || xcrun -f ld)
 "$linker" -arch armv7 -syslibroot "$sdk" -ios_version_min 9.0 -pie -o "$out" main.o -lSystem -lobjc -framework Foundation -framework UIKit -framework MultipeerConnectivity -framework AVFoundation -framework CoreGraphics -framework ImageIO -framework QuartzCore
 file "$out"
 otool -l "$out" | grep -A4 -E 'VERSION_MIN_IPHONEOS|BUILD_VERSION'
+swift Icon.swift
+python3 package.py
+plutil -lint Payload/Ryadom.app/Info.plist
+zip -qr Ryadom-iPad-9.ipa Payload
+shasum -a 256 Ryadom-iPad-9.ipa
