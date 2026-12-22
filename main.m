@@ -5,6 +5,7 @@
 #import <QuartzCore/QuartzCore.h>
 
 #import <AudioToolbox/AudioToolbox.h>
+#import <CoreImage/CoreImage.h>
 #include "voice.h"
 static BOOL prefix9(NSData *d,const char *prefix){const uint8_t *b=d.bytes;return d.length>=3&&b[0]==(uint8_t)prefix[0]&&b[1]==(uint8_t)prefix[1]&&b[2]==(uint8_t)prefix[2];}
 static const char *sig9="P9S",*audio9="P9A";
@@ -52,7 +53,9 @@ static BOOL valid(NSDictionary *m){
  if([kind isEqual:@"voice"])return d.length>12&&[[d subdataWithRange:NSMakeRange(4,4)] isEqualToData:[NSData dataWithBytes:"ftyp" length:4]];
  return [kind isEqual:@"photo"]&&d.length>=3&&prefix9(d,"\xff\xd8\xff")&&thumb(d)!=nil;
 }
-@interface Pad:UIViewController <UITableViewDelegate,UITableViewDataSource,MCSessionDelegate,MCNearbyServiceBrowserDelegate,MCNearbyServiceAdvertiserDelegate,UITextFieldDelegate,UIImagePickerControllerDelegate,UINavigationControllerDelegate,AVAudioRecorderDelegate>{
+@interface Pad:UIViewController <AVCaptureVideoDataOutputSampleBufferDelegate,UITableViewDelegate,UITableViewDataSource,MCSessionDelegate,MCNearbyServiceBrowserDelegate,MCNearbyServiceAdvertiserDelegate,UITextFieldDelegate,UIImagePickerControllerDelegate,UINavigationControllerDelegate,AVAudioRecorderDelegate>{
+ AVCaptureSession *camera;dispatch_queue_t cameraQueue;NSUInteger videoEpoch;
+ UIImageView *remoteView;UIButton *cameraBtn;NSTimeInterval lastFrame,lastImage;CIContext *ctx;
  NSString *callID,*phase;NSUInteger callEpoch;BOOL muted,canCall;NSTimer *heart;NSTimeInterval lastPing;
  AudioQueueRef inputQ,outputQ;NSMutableData *micData,*playData;Predictor encoder;
  uint32_t tx,rx;UIButton *callButton,*muteButton;UIAlertController *incoming;
@@ -66,6 +69,54 @@ static BOOL valid(NSDictionary *m){
 }
 @end
 @implementation Pad
+-(void)stopVideo{
+ videoEpoch++;AVCaptureSession *old=camera;camera=nil;
+ if(old){dispatch_async(cameraQueue,^{[old stopRunning];});
+ if(callID&&online){NSMutableData *d=[NSMutableData dataWithBytes:"V" length:1];[d appendData:[callID dataUsingEncoding:NSUTF8StringEncoding]];[self emit:d mode:MCSessionSendDataReliable];}}
+ [cameraBtn setTitle:@"Камера" forState:UIControlStateNormal];
+}
+-(void)toggleVideo{
+ if(camera){[self stopVideo];return;}
+ if(![phase isEqual:@"live"])return;
+ NSUInteger check=++videoEpoch;
+ [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL ok){
+ Main(if(check!=self->videoEpoch||![self->phase isEqual:@"live"])return;
+ if(!ok){self->state.text=@"Нет доступа к камере.";return;}
+ AVCaptureDevice *dev=nil;for(AVCaptureDevice *v in [AVCaptureDevice devicesWithMediaType:AVMediaTypeVideo])if(v.position==AVCaptureDevicePositionFront){dev=v;break;}
+ AVCaptureDeviceInput *inCam=dev?[AVCaptureDeviceInput deviceInputWithDevice:dev error:nil]:nil;
+ AVCaptureSession *cam=[AVCaptureSession new];cam.automaticallyConfiguresApplicationAudioSession=NO;
+ if(!inCam||![cam canAddInput:inCam]){self->state.text=@"Нет фронтальной камеры";return;}
+ [cam addInput:inCam];if([cam canSetSessionPreset:AVCaptureSessionPresetLow])cam.sessionPreset=AVCaptureSessionPresetLow;
+ AVCaptureVideoDataOutput *stream=[AVCaptureVideoDataOutput new];
+ stream.videoSettings=@{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA)};stream.alwaysDiscardsLateVideoFrames=YES;
+ if(![cam canAddOutput:stream])return;
+ [cam addOutput:stream];[stream setSampleBufferDelegate:self queue:self->cameraQueue];
+ AVCaptureConnection *c=[stream connectionWithMediaType:AVMediaTypeVideo];
+ if(c.isVideoOrientationSupported)c.videoOrientation=AVCaptureVideoOrientationPortrait;
+ self->camera=cam;
+ [self->cameraBtn setTitle:@"Стоп видео" forState:UIControlStateNormal];
+ dispatch_async(self->cameraQueue,^{[cam startRunning];}););
+ }];
+}
+-(void)captureOutput:(AVCaptureOutput *)o didOutputSampleBuffer:(CMSampleBufferRef)sample fromConnection:(AVCaptureConnection *)connection{
+ @autoreleasepool{
+ NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];if(now-lastFrame<.2)return;lastFrame=now;
+ CVPixelBufferRef buf=CMSampleBufferGetImageBuffer(sample);if(!buf)return;
+ CIImage *im=[CIImage imageWithCVPixelBuffer:buf];if(!ctx)ctx=[CIContext contextWithOptions:nil];
+ CGImageRef ref=[ctx createCGImage:im fromRect:im.extent];if(!ref)return;
+ NSData *data=UIImageJPEGRepresentation([UIImage imageWithCGImage:ref],.38);CGImageRelease(ref);
+ if(!data.length||data.length>27999)return;
+ Main(if(!self->camera||![self->camera.outputs containsObject:o]||![self->phase isEqual:@"live"])return;
+ NSMutableData *d=[NSMutableData dataWithBytes:"V" length:1];[d appendData:[self->callID dataUsingEncoding:NSUTF8StringEncoding]];[d appendData:data];[self emit:d mode:MCSessionSendDataUnreliable];);
+ }
+}
+-(void)takePicture:(NSData *)d{
+ if(![phase isEqual:@"live"]||d.length<37||d.length>28036)return;
+ NSString *key=[[NSString alloc]initWithData:[d subdataWithRange:NSMakeRange(1,36)] encoding:NSUTF8StringEncoding];
+ if(![key isEqual:callID])return;
+ remoteView.image=d.length>37?thumb([d subdataWithRange:NSMakeRange(37,d.length-37)]):nil;
+ remoteView.hidden=!remoteView.image;lastImage=[NSDate timeIntervalSinceReferenceDate];
+}
 -(BOOL)emit:(NSData *)d mode:(MCSessionSendDataMode)mode{
  if(!online||!link||!other)return NO;
  return [link sendData:d toPeers:@[other] withMode:mode error:nil];
@@ -80,15 +131,15 @@ static BOOL valid(NSDictionary *m){
  BOOL busy=callID!=nil;
  [callButton setTitle:busy?@"Завершить":@"Звонок" forState:UIControlStateNormal];
  callButton.enabled=online&&canCall;callButton.alpha=callButton.enabled?1:.4;
- muteButton.hidden=![phase isEqual:@"live"];
+ cameraBtn.hidden=![phase isEqual:@"live"];muteButton.hidden=![phase isEqual:@"live"];
  [muteButton setTitle:muted?@"Вкл.":@"Микр." forState:UIControlStateNormal];
  if(busy)state.text=[phase isEqual:@"live"]?(muted?@"Микрофон выключен":@"Разговор • микрофон включён"):[phase isEqual:@"ring"]?@"Входящий звонок":@"Вызов…";
- voice.enabled=online&&!busy;voice.alpha=voice.enabled?1:.4;
+ photo.enabled=online&&!busy;voice.enabled=online&&!busy;voice.alpha=voice.enabled?1:.4;
 }
 -(void)muteMic{muted=!muted;[micData setLength:0];[self callUI];}
 -(void)endCall:(BOOL)sendHang{
  if(sendHang&&callID)[self signal:@"hangup"];
- [heart invalidate];heart=nil;callEpoch++;phase=nil;callID=nil;
+ [self stopVideo];remoteView.image=nil;remoteView.hidden=YES;[heart invalidate];heart=nil;callEpoch++;phase=nil;callID=nil;
  if(incoming){[incoming dismissViewControllerAnimated:NO completion:nil];incoming=nil;}
  if(inputQ){AudioQueueDispose(inputQ,true);inputQ=NULL;}
  if(outputQ){AudioQueueDispose(outputQ,true);outputQ=NULL;}
@@ -129,6 +180,7 @@ static BOOL valid(NSDictionary *m){
  return !AudioQueueStart(outputQ,NULL)&&!AudioQueueStart(inputQ,NULL);
 }
 -(void)beat{
+ if([NSDate timeIntervalSinceReferenceDate]-lastImage>3)remoteView.hidden=YES;
  if([NSDate timeIntervalSinceReferenceDate]-lastPing>12){[self endCall:YES];state.text=@"Связь потеряна";return;}[self signal:@"ping"];
 }
 -(void)live:(BOOL)reply{
@@ -197,6 +249,9 @@ static BOOL valid(NSDictionary *m){
  chat=[self table:self.view];chat.backgroundColor=mist();
  tools=[UIView new];[self.view addSubview:tools];input=[UITextField new];input.borderStyle=UITextBorderStyleRoundedRect;input.delegate=self;input.returnKeyType=UIReturnKeySend;input.placeholder=@"Сообщение";[tools addSubview:input];
  send=[self btn:@"Отправить" action:@selector(submit) parent:tools];send.backgroundColor=green();[send setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+ cameraQueue=dispatch_queue_create("ryadom.camera",DISPATCH_QUEUE_SERIAL);
+ remoteView=[UIImageView new];remoteView.contentMode=UIViewContentModeScaleAspectFit;remoteView.backgroundColor=ink();remoteView.hidden=YES;remoteView.clipsToBounds=YES;remoteView.layer.cornerRadius=14;[self.view addSubview:remoteView];
+ cameraBtn=[self btn:@"Камера" action:@selector(toggleVideo) parent:side];
  callButton=[self btn:@"Звонок" action:@selector(dialVoice) parent:tools];muteButton=[self btn:@"Микр." action:@selector(muteMic) parent:tools];
  voice=[self btn:@"Голос" action:@selector(record) parent:tools];photo=[self btn:@"Фото" action:@selector(choose) parent:tools];play=[self btn:@"Крестики-нолики" action:@selector(newGame) parent:tools];
  NSUserDefaults *u=NSUserDefaults.standardUserDefaults;myName=[u stringForKey:@"name"]?:@"iPad";
@@ -208,6 +263,7 @@ static BOOL valid(NSDictionary *m){
  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboard:) name:UIKeyboardWillChangeFrameNotification object:nil];
  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(away) name:UIApplicationDidEnterBackgroundNotification object:nil];
  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(start) name:UIApplicationWillEnterForegroundNotification object:nil];
+ [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stopVideo) name:UIApplicationWillResignActiveNotification object:nil];
  [self start];
 }
 -(void)viewDidLayoutSubviews{
@@ -216,6 +272,7 @@ static BOOL valid(NSDictionary *m){
  people.frame=CGRectMake(0,112,l,MAX(20,h-180-kb));change.frame=CGRectMake(10,h-56-kb,l/2-14,38);refresh.frame=CGRectMake(l/2+4,h-56-kb,l/2-14,38);
  titleText.frame=CGRectMake(l+16,27,r-150,35);connect.frame=CGRectMake(w-125,28,112,36);state.frame=CGRectMake(l+16,64,r-26,42);
  chat.frame=CGRectMake(l,110,r,MAX(30,h-218-kb));tools.frame=CGRectMake(l,h-108-kb,r,108);
+ remoteView.frame=CGRectMake(w-177,116,162,210);cameraBtn.frame=CGRectMake(12,h-kb-104,l-24,38);
  photo.frame=CGRectMake(10,7,60,36);voice.frame=CGRectMake(76,7,65,36);play.frame=CGRectMake(147,7,145,36);callButton.frame=CGRectMake(298,7,102,36);muteButton.frame=CGRectMake(406,7,70,36);
  input.frame=CGRectMake(12,52,r-145,42);send.frame=CGRectMake(r-122,52,110,42);overlay.frame=self.view.bounds;
 }
@@ -303,7 +360,7 @@ static BOOL valid(NSDictionary *m){
 -(void)browser:(MCNearbyServiceBrowser *)b didNotStartBrowsingForPeers:(NSError *)error{Main(self->state.text=@"Поиск не запустился. Проверьте Wi-Fi.";);}
 -(void)advertiser:(MCNearbyServiceAdvertiser *)a didNotStartAdvertisingPeer:(NSError *)error{Main(self->state.text=@"Устройство не видно другим. Повторите поиск.";);}
 -(void)prepare:(MCPeerID *)p{
- if(![selected isEqual:p.displayName])input.text=@"";
+ [self closeOverlay];if(![selected isEqual:p.displayName])input.text=@"";
  other=p;selected=p.displayName;link=[[MCSession alloc]initWithPeer:me securityIdentity:nil encryptionPreference:MCEncryptionRequired];link.delegate=self;
  NSUInteger token=++seq;[self refreshUI];[self bottom];
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_SEC),dispatch_get_main_queue(),^{if(token==self->seq&&!self->online){[self drop];self->state.text=@"Время ожидания истекло.";}});
@@ -356,6 +413,7 @@ static BOOL valid(NSDictionary *m){
 }
 -(void)session:(MCSession *)s didReceiveData:(NSData *)d fromPeer:(MCPeerID *)p{
  if(!d.length||d.length>65536)return;
+ if(((const uint8_t *)d.bytes)[0]==0x56){Main(if(s==self->link&&self->online&&[p isEqual:self->other])[self takePicture:d];);return;}
  if(prefix9(d,"P9H")||prefix9(d,sig9)||prefix9(d,audio9)){Main(if(s==self->link&&self->online&&[p isEqual:self->other])[self voiceData:d];);return;}
  NSDictionary *m=obj([NSJSONSerialization JSONObjectWithData:d options:NSJSONReadingMutableContainers error:nil]);if(!valid(m))return;
  Main(if(self->link!=s||!self->online||![self->other isEqual:p])return;
@@ -382,7 +440,7 @@ static BOOL valid(NSDictionary *m){
 }
 -(BOOL)textFieldShouldReturn:(UITextField *)field{[self submit];return NO;}
 -(void)choose{
- if(!online||rec)return;[self.view endEditing:YES];
+ if(!online||rec||callID)return;[self.view endEditing:YES];
  UIImagePickerController *picker=[UIImagePickerController new];picker.delegate=self;picker.sourceType=UIImagePickerControllerSourceTypePhotoLibrary;
  picker.modalPresentationStyle=UIModalPresentationPopover;picker.popoverPresentationController.sourceView=photo;picker.popoverPresentationController.sourceRect=photo.bounds;
  [self presentViewController:picker animated:YES completion:nil];

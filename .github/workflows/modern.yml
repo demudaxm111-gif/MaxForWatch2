@@ -2,6 +2,7 @@ name: Ryadom
 on:
   push:
     branches: [near-ipad]
+    paths: ['Modern/**']
 permissions:
   contents: read
 jobs:
