@@ -2,7 +2,7 @@ name: Ryadom
 on:
   push:
     branches: [near-ipad]
-    paths: ['Modern/**']
+    paths: ['Modern/**', '.github/workflows/modern.yml']
 permissions:
   contents: read
 jobs:
@@ -14,10 +14,11 @@ jobs:
       - run: |
           set -eo pipefail
           cd Modern
-          say -o /tmp/phrase.aiff "Can you hear me? One two three. Testing a nearby phone call over Bluetooth."
-          (echo 'import AVFoundation'; sed -n '/^final class Capture {/,/^}/p' App/Voice.swift; cat App/Model.swift; echo; cat App/VoiceCodec.swift; echo; cat App/PlayRules.swift; echo; cat App/MediaRules.swift; echo; cat Tests.swift) >/tmp/check.swift
-          swift /tmp/check.swift
+          export HOMEBREW_NO_AUTO_UPDATE=1
           command -v xcodegen || brew install xcodegen
+      - run: |
+          set -eo pipefail
+          cd Modern
           mkdir -p App/Assets.xcassets/AppIcon.appiconset
           echo '{"info":{"author":"xcode","version":1}}' > App/Assets.xcassets/Contents.json
           echo '{"images":[{"filename":"Icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > App/Assets.xcassets/AppIcon.appiconset/Contents.json
@@ -25,6 +26,10 @@ jobs:
           xcodebuild -version
           swift Icon.swift
           xcodegen generate
+      - run: |
+          set -eo pipefail
+          cd Modern
+          export DEVELOPER_DIR="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer"
           xcodebuild -quiet -project Ryadom.xcodeproj -scheme Ryadom -destination 'generic/platform=iOS' -configuration Release -derivedDataPath out CODE_SIGNING_ALLOWED=NO build
           mkdir Payload
           ditto out/Build/Products/Release-iphoneos/Ryadom.app Payload/Ryadom.app

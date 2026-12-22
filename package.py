@@ -21,5 +21,5 @@ for _ in range(num):
 assert minimum==0x90000,minimum
 data=Path('arm64.slice').read_bytes()
 assert struct.unpack_from('<II',data)==(0xfeedfacf,0x100000c)
-assert not subprocess.call(['xcrun','lipo','-verify_arch','armv7','arm64',str(p/'Ryadom')])
+assert not subprocess.call(['xcrun','lipo',str(p/'Ryadom'),'-verify_arch','armv7','arm64'])
 print('PASS: ARMv7 and arm64 iPad, minimum iOS 9.0')
