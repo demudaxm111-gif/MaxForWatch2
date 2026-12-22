@@ -4,6 +4,13 @@
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 
+#import <AudioToolbox/AudioToolbox.h>
+#include "voice.h"
+static BOOL prefix9(NSData *d,const char *prefix){const uint8_t *b=d.bytes;return d.length>=3&&b[0]==prefix[0]&&b[1]==prefix[1]&&b[2]==prefix[2];}
+static const char *sig9="P9S",*audio9="P9A";
+static void capture9(void *,AudioQueueRef,AudioQueueBufferRef,const AudioTimeStamp *,UInt32,const AudioStreamPacketDescription *);
+static void play9(void *,AudioQueueRef,AudioQueueBufferRef);
+
 #define Main(...) dispatch_async(dispatch_get_main_queue(), ^{ __VA_ARGS__ })
 static NSString *str(id x){return [x isKindOfClass:NSString.class]?x:@"";}
 static NSDictionary *obj(id x){return [x isKindOfClass:NSDictionary.class]?x:@{};}
@@ -42,10 +49,13 @@ static BOOL valid(NSDictionary *m){
  NSString *kind=[m[@"extra"] allKeys][0];if(![m[@"body"] isEqual:label(kind)])return NO;
  if([kind isEqual:@"game"]){NSDictionary *g=game(m);return [g[@"kind"] isEqual:@"grid"]&&uid(g[@"match"])&&winner(g[@"moves"])>=0;}
  NSData *d=blob(m,kind);if(!d||d.length>30000)return NO;
- if([kind isEqual:@"voice"])return d.length>12&&!memcmp((const char *)d.bytes+4,"ftyp",4);
- return [kind isEqual:@"photo"]&&d.length>=3&&!memcmp(d.bytes,"\xff\xd8\xff",3)&&thumb(d)!=nil;
+ if([kind isEqual:@"voice"])return d.length>12&&[[d subdataWithRange:NSMakeRange(4,4)] isEqualToData:[NSData dataWithBytes:"ftyp" length:4]];
+ return [kind isEqual:@"photo"]&&d.length>=3&&prefix9(d,"\xff\xd8\xff")&&thumb(d)!=nil;
 }
 @interface Pad:UIViewController <UITableViewDelegate,UITableViewDataSource,MCSessionDelegate,MCNearbyServiceBrowserDelegate,MCNearbyServiceAdvertiserDelegate,UITextFieldDelegate,UIImagePickerControllerDelegate,UINavigationControllerDelegate,AVAudioRecorderDelegate>{
+ NSString *callID,*phase;NSUInteger callEpoch;BOOL muted,canCall;NSTimer *heart;NSTimeInterval lastPing;
+ AudioQueueRef inputQ,outputQ;NSMutableData *micData,*playData;Predictor encoder;
+ uint32_t tx,rx;UIButton *callButton,*muteButton;UIAlertController *incoming;
  MCPeerID *me,*other; MCSession *link; MCNearbyServiceBrowser *scan;MCNearbyServiceAdvertiser *adv;
  NSMutableDictionary *names,*history,*near; NSArray *contacts;
  NSString *myName,*selected; BOOL online; NSUInteger seq;
@@ -56,6 +66,117 @@ static BOOL valid(NSDictionary *m){
 }
 @end
 @implementation Pad
+-(BOOL)emit:(NSData *)d mode:(MCSessionSendDataMode)mode{
+ if(!online||!link||!other)return NO;
+ return [link sendData:d toPeers:@[other] withMode:mode error:nil];
+}
+-(BOOL)signal:(NSString *)k{
+ if(!callID)return NO;
+ NSMutableData *d=[NSMutableData dataWithBytes:sig9 length:3];
+ [d appendData:json(@{@"id":callID,@"kind":k})];
+ return [self emit:d mode:MCSessionSendDataReliable];
+}
+-(void)callUI{
+ BOOL busy=callID!=nil;
+ [callButton setTitle:busy?@"Завершить":@"Звонок" forState:UIControlStateNormal];
+ callButton.enabled=online&&canCall;callButton.alpha=callButton.enabled?1:.4;
+ muteButton.hidden=![phase isEqual:@"live"];
+ [muteButton setTitle:muted?@"Вкл.":@"Микр." forState:UIControlStateNormal];
+ if(busy)state.text=[phase isEqual:@"live"]?(muted?@"Микрофон выключен":@"Разговор • микрофон включён"):[phase isEqual:@"ring"]?@"Входящий звонок":@"Вызов…";
+ voice.enabled=online&&!busy;voice.alpha=voice.enabled?1:.4;
+}
+-(void)muteMic{muted=!muted;[micData setLength:0];[self callUI];}
+-(void)endCall:(BOOL)sendHang{
+ if(sendHang&&callID)[self signal:@"hangup"];
+ [heart invalidate];heart=nil;callEpoch++;phase=nil;callID=nil;
+ if(incoming){[incoming dismissViewControllerAnimated:NO completion:nil];incoming=nil;}
+ if(inputQ){AudioQueueDispose(inputQ,true);inputQ=NULL;}
+ if(outputQ){AudioQueueDispose(outputQ,true);outputQ=NULL;}
+ playData=nil;micData=nil;muted=NO;
+ [AVAudioSession.sharedInstance setActive:NO error:nil];[self callUI];
+ state.text=@"Звонок завершён";
+}
+-(void)sendSample:(AudioQueueBufferRef)buffer queue:(AudioQueueRef)q{
+ if(q!=inputQ)return;
+ if(!muted&&[phase isEqual:@"live"]){
+  [micData appendBytes:buffer->mAudioData length:buffer->mAudioDataByteSize];
+  while(micData.length>=320){
+   uint8_t raw[106]={'P','9','A'};[[[NSUUID alloc]initWithUUIDString:callID] getUUIDBytes:raw+3];
+   tx++;raw[19]=tx>>24;raw[20]=tx>>16;raw[21]=tx>>8;raw[22]=tx;
+   enc(&encoder,micData.bytes,raw+23);[micData replaceBytesInRange:NSMakeRange(0,320) withBytes:NULL length:0];
+   [self emit:[NSData dataWithBytes:raw length:106] mode:MCSessionSendDataUnreliable];
+  }
+ }
+ AudioQueueEnqueueBuffer(q,buffer,0,NULL);
+}
+-(void)playSample:(AudioQueueBufferRef)b queue:(AudioQueueRef)q{
+ if(q!=outputQ)return;
+ b->mAudioDataByteSize=320;
+ if(playData.length>=320){[playData getBytes:b->mAudioData length:320];[playData replaceBytesInRange:NSMakeRange(0,320) withBytes:NULL length:0];}
+ else memset(b->mAudioData,0,320);
+ AudioQueueEnqueueBuffer(q,b,0,NULL);
+}
+-(BOOL)startSound{
+ [player stop];AVAudioSession *a=AVAudioSession.sharedInstance;
+ if(![a setCategory:AVAudioSessionCategoryPlayAndRecord withOptions:AVAudioSessionCategoryOptionDefaultToSpeaker error:nil]||![a setMode:AVAudioSessionModeVoiceChat error:nil]||![a setActive:YES error:nil])return NO;
+ AudioStreamBasicDescription fmt={8000,kAudioFormatLinearPCM,kAudioFormatFlagIsSignedInteger|kAudioFormatFlagIsPacked,2,1,2,1,16,0};
+ micData=[NSMutableData data];playData=[NSMutableData data];tx=rx=0;encoder=(Predictor){0,0};
+ if(AudioQueueNewInput(&fmt,capture9,(__bridge void *)self,CFRunLoopGetMain(),kCFRunLoopCommonModes,0,&inputQ)||
+    AudioQueueNewOutput(&fmt,play9,(__bridge void *)self,CFRunLoopGetMain(),kCFRunLoopCommonModes,0,&outputQ))return NO;
+ for(int i=0;i<4;i++){AudioQueueBufferRef b=NULL;
+  if(AudioQueueAllocateBuffer(inputQ,320,&b)||AudioQueueEnqueueBuffer(inputQ,b,0,NULL))return NO;
+  if(AudioQueueAllocateBuffer(outputQ,320,&b))return NO;[self playSample:b queue:outputQ];}
+ return !AudioQueueStart(outputQ,NULL)&&!AudioQueueStart(inputQ,NULL);
+}
+-(void)beat{
+ if([NSDate timeIntervalSinceReferenceDate]-lastPing>12){[self endCall:YES];state.text=@"Связь потеряна";return;}[self signal:@"ping"];
+}
+-(void)live:(BOOL)reply{
+ if(![self startSound]||(reply&&![self signal:@"answer"])){[self endCall:YES];state.text=@"Проверьте микрофон и соединение.";return;}
+ phase=@"live";lastPing=[NSDate timeIntervalSinceReferenceDate];heart=[NSTimer scheduledTimerWithTimeInterval:3 target:self selector:@selector(beat) userInfo:nil repeats:YES];[self callUI];
+}
+-(void)timeout{
+ NSUInteger n=++callEpoch;dispatch_after(dispatch_time(DISPATCH_TIME_NOW,35LL*NSEC_PER_SEC),dispatch_get_main_queue(),^{if(self->callEpoch==n&&self->callID&&![self->phase isEqual:@"live"]){[self endCall:YES];self->state.text=@"Нет ответа";}});
+}
+-(void)permission:(BOOL)outgoing{
+ NSUInteger n=callEpoch;
+ [AVAudioSession.sharedInstance requestRecordPermission:^(BOOL ok){
+  Main(if(n!=self->callEpoch||!self->callID)return;
+  if(!ok){[self endCall:YES];self->state.text=@"Разрешите микрофон в настройках.";return;}
+  if(outgoing){self->phase=@"dial";if(![self signal:@"ring"])[self endCall:NO];}
+  else [self live:YES];);
+ }];
+}
+-(void)dialVoice{
+ if(callID){[self endCall:YES];return;}if(!online||rec||!canCall)return;
+ callID=NSUUID.UUID.UUIDString;phase=@"permission";[self timeout];[self callUI];[self permission:YES];
+}
+-(void)voiceData:(NSData *)d{
+ if(prefix9(d,"P9H")){canCall=YES;[self callUI];return;}
+ if(!canCall)return;
+ if(prefix9(d,audio9)&&d.length==106&&[phase isEqual:@"live"]){
+  const uint8_t *b=d.bytes;NSString *ident=[[[NSUUID alloc]initWithUUIDBytes:b+3] UUIDString];if(![ident isEqual:callID])return;
+  uint32_t n=((uint32_t)b[19]<<24)|(b[20]<<16)|(b[21]<<8)|b[22];if(n<=rx)return;
+  int16_t pcm[160];if(!dec(b+23,pcm))return;
+  lastPing=[NSDate timeIntervalSinceReferenceDate];rx=n;
+  if(playData.length>=320*10)[playData replaceBytesInRange:NSMakeRange(0,320) withBytes:NULL length:0];[playData appendBytes:pcm length:320];return;
+ }
+ if(!prefix9(d,sig9)||d.length>260)return;
+ NSDictionary *o=obj([NSJSONSerialization JSONObjectWithData:[d subdataWithRange:NSMakeRange(3,d.length-3)] options:0 error:nil]);
+ NSString *k=str(o[@"kind"]),*cid=str(o[@"id"]);if(!uid(cid))return;
+ if([k isEqual:@"ring"]){
+  if(callID||rec||self.presentedViewController)return;
+  callID=cid;phase=@"ring";[self timeout];[self callUI];AudioServicesPlaySystemSound(1007);
+  incoming=[UIAlertController alertControllerWithTitle:@"Входящий звонок" message:names[selected] preferredStyle:UIAlertControllerStyleAlert];
+  [incoming addAction:[UIAlertAction actionWithTitle:@"Ответить" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act){if(![self->callID isEqual:cid])return;self->incoming=nil;[self permission:NO];}]];
+  [incoming addAction:[UIAlertAction actionWithTitle:@"Отклонить" style:UIAlertActionStyleCancel handler:^(UIAlertAction *act){if([self->callID isEqual:cid]){self->incoming=nil;[self endCall:YES];}}]];
+  [self presentViewController:incoming animated:YES completion:nil];return;
+ }
+ if(![cid isEqual:callID])return;
+ if([k isEqual:@"hangup"])[self endCall:NO];
+ if([k isEqual:@"answer"]&&[phase isEqual:@"dial"])[self live:NO];
+ if([k isEqual:@"ping"])lastPing=[NSDate timeIntervalSinceReferenceDate];
+}
 -(UILabel *)lab:(NSString *)s size:(int)sz parent:(UIView *)parent{
  UILabel *l=[UILabel new];l.font=[UIFont systemFontOfSize:sz weight:UIFontWeightSemibold];l.textColor=ink();l.text=s;[parent addSubview:l];return l;
 }
@@ -76,6 +197,7 @@ static BOOL valid(NSDictionary *m){
  chat=[self table:self.view];chat.backgroundColor=mist();
  tools=[UIView new];[self.view addSubview:tools];input=[UITextField new];input.borderStyle=UITextBorderStyleRoundedRect;input.delegate=self;input.returnKeyType=UIReturnKeySend;input.placeholder=@"Сообщение";[tools addSubview:input];
  send=[self btn:@"Отправить" action:@selector(submit) parent:tools];send.backgroundColor=green();[send setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+ callButton=[self btn:@"Звонок" action:@selector(dialVoice) parent:tools];muteButton=[self btn:@"Микр." action:@selector(muteMic) parent:tools];
  voice=[self btn:@"Голос" action:@selector(record) parent:tools];photo=[self btn:@"Фото" action:@selector(choose) parent:tools];play=[self btn:@"Крестики-нолики" action:@selector(newGame) parent:tools];
  NSUserDefaults *u=NSUserDefaults.standardUserDefaults;myName=[u stringForKey:@"name"]?:@"iPad";
  NSData *saved=[u dataForKey:@"peer"];if(saved)@try{me=[NSKeyedUnarchiver unarchiveObjectWithData:saved];}@catch(NSException *ex){}
@@ -94,7 +216,7 @@ static BOOL valid(NSDictionary *m){
  people.frame=CGRectMake(0,112,l,MAX(20,h-180-kb));change.frame=CGRectMake(10,h-56-kb,l/2-14,38);refresh.frame=CGRectMake(l/2+4,h-56-kb,l/2-14,38);
  titleText.frame=CGRectMake(l+16,27,r-150,35);connect.frame=CGRectMake(w-125,28,112,36);state.frame=CGRectMake(l+16,64,r-26,42);
  chat.frame=CGRectMake(l,110,r,MAX(30,h-218-kb));tools.frame=CGRectMake(l,h-108-kb,r,108);
- photo.frame=CGRectMake(12,7,73,36);voice.frame=CGRectMake(92,7,80,36);play.frame=CGRectMake(179,7,161,36);
+ photo.frame=CGRectMake(10,7,60,36);voice.frame=CGRectMake(76,7,65,36);play.frame=CGRectMake(147,7,145,36);callButton.frame=CGRectMake(298,7,102,36);muteButton.frame=CGRectMake(406,7,70,36);
  input.frame=CGRectMake(12,52,r-145,42);send.frame=CGRectMake(r-122,52,110,42);overlay.frame=self.view.bounds;
 }
 -(void)keyboard:(NSNotification *)n{CGRect f=[n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];kb=CGRectGetHeight(CGRectIntersection(self.view.bounds,[self.view convertRect:f fromView:nil]));[self.view setNeedsLayout];[self.view layoutIfNeeded];[self bottom];}
@@ -112,7 +234,7 @@ static BOOL valid(NSDictionary *m){
  [connect setTitle:link?@"Отключить":@"Связаться" forState:UIControlStateNormal];
  connect.enabled=link||near[selected?:@""];connect.alpha=connect.enabled?1:.4;
  state.text=live?@"На связи  •  без интернета":link?@"Устанавливаем соединение…":near[selected?:@""]?@"Нажмите «Связаться» и дождитесь подтверждения.":selected?@"История на iPad. Собеседник вне сети.":near.count?@"Выберите собеседника слева.":@"Откройте «Рядом» на двух устройствах. Включите Wi-Fi и Bluetooth.";
- [people reloadData];[chat reloadData];
+ [people reloadData];[chat reloadData];[self callUI];
 }
 -(NSInteger)tableView:(UITableView *)v numberOfRowsInSection:(NSInteger)section{return v==people?contacts.count:[history[selected?:@""] count];}
 -(UITableViewCell *)tableView:(UITableView *)v cellForRowAtIndexPath:(NSIndexPath *)i{
@@ -140,7 +262,7 @@ static BOOL valid(NSDictionary *m){
  NSDictionary *m=history[selected][i.row];[self.view endEditing:YES];
  if(game(m).count){[self board:m];return;}
  NSData *d=blob(m,@"voice");if(d){
-  if(rec)return;
+  if(rec||callID)return;
   if(player.playing){[player stop];return;}
   [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback error:nil];
   player=[[AVAudioPlayer alloc]initWithData:d error:nil];if(![player play])state.text=@"Не удалось воспроизвести запись.";return;
@@ -161,7 +283,7 @@ static BOOL valid(NSDictionary *m){
  [a addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:a animated:YES completion:nil];
 }
 -(void)drop{
- link.delegate=nil;[link disconnect];link=nil;online=NO;other=nil;seq++;[self closeOverlay];
+ if(callID)[self endCall:YES];canCall=NO;link.delegate=nil;[link disconnect];link=nil;online=NO;other=nil;seq++;[self closeOverlay];
  if(invitation){[invitation dismissViewControllerAnimated:NO completion:nil];invitation=nil;}
  [player stop];rec.delegate=nil;[rec stop];[rec deleteRecording];rec=nil;[voice setTitle:@"Голос" forState:UIControlStateNormal];[self refreshUI];
 }
@@ -202,7 +324,7 @@ static BOOL valid(NSDictionary *m){
 -(void)session:(MCSession *)s peer:(MCPeerID *)p didChangeState:(MCSessionState)st{
  Main(if(self->link!=s||![self->other isEqual:p])return;
  if(st==MCSessionStateConnected){
- self->online=YES;if(!self->history[p.displayName])self->history[p.displayName]=[NSMutableArray new];
+ self->online=YES;[self emit:[NSData dataWithBytes:"P9H" length:3] mode:MCSessionSendDataReliable];if(!self->history[p.displayName])self->history[p.displayName]=[NSMutableArray new];
  [NSUserDefaults.standardUserDefaults setObject:self->names forKey:@"names"];[self refreshUI];[self bottom];
  }else if(st==MCSessionStateNotConnected){[self drop];self->state.text=@"Связь завершена.";});
 }
@@ -234,6 +356,7 @@ static BOOL valid(NSDictionary *m){
 }
 -(void)session:(MCSession *)s didReceiveData:(NSData *)d fromPeer:(MCPeerID *)p{
  if(!d.length||d.length>65536)return;
+ if(prefix9(d,"P9H")||prefix9(d,sig9)||prefix9(d,audio9)){Main(if(s==self->link&&self->online&&[p isEqual:self->other])[self voiceData:d];);return;}
  NSDictionary *m=obj([NSJSONSerialization JSONObjectWithData:d options:NSJSONReadingMutableContainers error:nil]);if(!valid(m))return;
  Main(if(self->link!=s||!self->online||![self->other isEqual:p])return;
  BOOL ack=[m[@"ack"] boolValue];BOOL found=NO;
@@ -281,10 +404,10 @@ static BOOL valid(NSDictionary *m){
  }];
 }
 -(void)record{
- if(rec){[rec stop];return;}if(!online)return;
+ if(callID)return;if(rec){[rec stop];return;}if(!online)return;
  MCSession *s=link;
  [AVAudioSession.sharedInstance requestRecordPermission:^(BOOL ok){
- Main(if(s!=self->link||self->rec)return;if(!ok){self->state.text=@"Разрешите микрофон в настройках.";return;}
+ Main(if(s!=self->link||self->callID||self->rec)return;if(!ok){self->state.text=@"Разрешите микрофон в настройках.";return;}
  [self->player stop];AVAudioSession *a=AVAudioSession.sharedInstance;
  if(![a setCategory:AVAudioSessionCategoryRecord error:nil]||![a setActive:YES error:nil]){self->state.text=@"Микрофон недоступен.";return;}
  NSURL *u=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"voice.m4a"]];
@@ -325,6 +448,8 @@ static BOOL valid(NSDictionary *m){
  if([self post:label(@"game") kind:@"game" content:g])[self board:[self latest:key]];
 }
 @end
+static void capture9(void *user,AudioQueueRef q,AudioQueueBufferRef b,const AudioTimeStamp *t,UInt32 n,const AudioStreamPacketDescription *p){[(__bridge Pad *)user sendSample:b queue:q];}
+static void play9(void *user,AudioQueueRef q,AudioQueueBufferRef b){[(__bridge Pad *)user playSample:b queue:q];}
 @interface App:UIResponder<UIApplicationDelegate>
 @property(strong,nonatomic) UIWindow *window;
 @end
