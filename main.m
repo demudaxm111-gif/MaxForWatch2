@@ -113,7 +113,7 @@ static BOOL valid(NSDictionary *m){
  if(q!=outputQ)return;
  b->mAudioDataByteSize=320;
  if(playData.length>=320){[playData getBytes:b->mAudioData length:320];[playData replaceBytesInRange:NSMakeRange(0,320) withBytes:NULL length:0];}
- else memset(b->mAudioData,0,320);
+ else for(int i=0;i<160;i++)((volatile int16_t *)b->mAudioData)[i]=0;
  AudioQueueEnqueueBuffer(q,b,0,NULL);
 }
 -(BOOL)startSound{
