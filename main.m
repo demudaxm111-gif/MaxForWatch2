@@ -255,8 +255,8 @@ static BOOL valid(NSDictionary *m){
  callButton=[self btn:@"Звонок" action:@selector(dialVoice) parent:tools];muteButton=[self btn:@"Микр." action:@selector(muteMic) parent:tools];
  voice=[self btn:@"Голос" action:@selector(record) parent:tools];photo=[self btn:@"Фото" action:@selector(choose) parent:tools];play=[self btn:@"Крестики-нолики" action:@selector(newGame) parent:tools];
  NSUserDefaults *u=NSUserDefaults.standardUserDefaults;myName=[u stringForKey:@"name"]?:@"iPad";
- NSData *saved=[u dataForKey:@"peer"];if(saved)@try{me=[NSKeyedUnarchiver unarchiveObjectWithData:saved];}@catch(NSException *ex){}
- if(!me){me=[[MCPeerID alloc]initWithDisplayName:NSUUID.UUID.UUIDString];[u setObject:[NSKeyedArchiver archivedDataWithRootObject:me] forKey:@"peer"];}
+ NSString *key=[u stringForKey:@"peerID"];if(!uid(key)){key=NSUUID.UUID.UUIDString;[u setObject:key forKey:@"peerID"];}
+ me=[[MCPeerID alloc]initWithDisplayName:key];
  names=[[u dictionaryForKey:@"names"]mutableCopy]?:[NSMutableDictionary new];near=[NSMutableDictionary new];
  NSData *d=[NSData dataWithContentsOfFile:path()];history=d?[NSJSONSerialization JSONObjectWithData:d options:NSJSONReadingMutableContainers error:nil]:nil;
  if(!history){history=[NSMutableDictionary new];if(d)[NSFileManager.defaultManager moveItemAtPath:path() toPath:[path() stringByAppendingString:NSUUID.UUID.UUIDString] error:nil];}
