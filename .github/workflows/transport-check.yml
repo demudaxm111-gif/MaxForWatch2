@@ -1,0 +1,16 @@
+name: Transport SDK check
+on:
+  push:
+    branches: [vi-arm-lab]
+    paths: ['Transport/**', '.github/workflows/transport-check.yml']
+permissions:
+  contents: read
+jobs:
+  typecheck:
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: xcrun --sdk iphoneos swiftc -typecheck -target arm64-apple-ios16.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" Transport/ArchiveSource.swift
