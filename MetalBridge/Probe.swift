@@ -29,6 +29,24 @@ import Foundation
             let bytes = host.scratch.contents().assumingMemoryBound(to: UInt8.self)
             precondition((0..<65536).allSatisfy { bytes[$0] == value })
         }
-        print("GPU PASS: five queues and complete readback")
+        precondition(host.target(width: 32, height: 32, format: 999) == nil)
+        for format: UInt32 in [28,29,87,91] {
+            let tex = host.target(width: 53, height: 31, format: format)!
+            let cmd = host.begin(queue: queueCreate(ptr, 0), allocator: allocatorCreate(ptr, 0))!
+            precondition(host.clear(tex, to: SIMD4<Float>(1,0,0,1), on: cmd))
+            precondition(!host.copyPixels(tex, into: host.scratch, pitch: 128, on: cmd))
+            precondition(host.copyPixels(tex, into: host.scratch, pitch: 256, on: cmd))
+            cmd.commit()
+            cmd.waitUntilCompleted()
+            precondition(cmd.status == .completed)
+            let p = host.scratch.contents().assumingMemoryBound(to: UInt32.self)
+            for y in 0..<31 {
+                for x in 0..<53 {
+                    precondition(p[y*64+x] == (format < 80 ? 0xff0000ff : 0xffff0000))
+                }
+            }
+        }
+
+        print("GPU PASS: four texture formats, five queues and complete readback")
     }
 }
