@@ -2,7 +2,7 @@ name: ARM Lab iOS
 on:
   push:
     branches: [vi-arm-lab]
-    paths: ['Lab/**', '.github/workflows/arm-lab.yml']
+    paths: ['Scenes/**', '.github/workflows/arm-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,6 +21,8 @@ jobs:
           fw="$app/Frameworks/VIMath.framework"
           mkdir -p "$fw"
           cat > sample.c <<'EOF'
+          unsigned start_trace(unsigned long long *x) { return 0; }
+          float scene_distance(float a,float b,float c){return a*a+b*b+c*c;}
           void run_all(unsigned *out) {
             volatile unsigned x=3,y=4;
             out[0]=out[1]=(x*x+y*y==25);out[2]=4*out[1];out[3]=1;
@@ -28,12 +30,14 @@ jobs:
           EOF
           cc=(xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -O2 -Wl,-headerpad,6000)
           "${cc[@]}" -dynamiclib -Wl,-install_name,@rpath/VIMath.framework/VIMath -o "$fw/VIMath" sample.c
-          "${cc[@]}" -fobjc-arc -framework UIKit -framework Foundation -framework QuartzCore -F"$app/Frameworks" -framework VIMath -Wl,-rpath,@executable_path/Frameworks -o "$app/VILab" Lab/main.m
+          "${cc[@]}" -fobjc-arc -framework Metal -framework MetalKit -framework UIKit -framework Foundation -framework QuartzCore -F"$app/Frameworks" -framework VIMath -Wl,-rpath,@executable_path/Frameworks -o "$app/VILab" Scenes/Startup.m
+          xcrun --sdk iphoneos metal -c Scenes/Boot.metal -o boot.air
+          xcrun --sdk iphoneos metallib boot.air -o "$app/default.metallib"
           python3 - <<'PY'
           import plistlib,pathlib
           root=pathlib.Path('Payload/VILab.app')
           for folder,exe,kind,ident in [(root,'VILab','APPL','app.local.viarmlab'),(root/'Frameworks/VIMath.framework','VIMath','FMWK','app.local.viarmlab.math')]:
-              info=dict(CFBundleExecutable=exe,CFBundleIdentifier=ident,CFBundleName=exe,CFBundlePackageType=kind,CFBundleInfoDictionaryVersion='6.0',CFBundleShortVersionString='0.2.0',CFBundleVersion='3',MinimumOSVersion='16.0',CFBundleSupportedPlatforms=['iPhoneOS'],CFBundleDevelopmentRegion='ru')
+              info=dict(CFBundleExecutable=exe,CFBundleIdentifier=ident,CFBundleName=exe,CFBundlePackageType=kind,CFBundleInfoDictionaryVersion='6.0',CFBundleShortVersionString='0.3.0',CFBundleVersion='4',MinimumOSVersion='16.0',CFBundleSupportedPlatforms=['iPhoneOS'],CFBundleDevelopmentRegion='ru')
               if kind=='APPL':
                   info.update(CFBundleDisplayName='VI ARM Lab',UIDeviceFamily=[1,2],UILaunchScreen={},UIRequiresFullScreen=True,UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait'],LSRequiresIPhoneOS=True)
               (folder/'Info.plist').write_bytes(plistlib.dumps(info))
