@@ -68,3 +68,51 @@ public func allocatorCreate(_ p: UnsafeMutableRawPointer?, _ kind: UInt32) -> UI
     guard let p = p else { return 0 }
     return Unmanaged<MetalHost>.fromOpaque(p).takeUnretainedValue().allocator(kind)
 }
+
+import Foundation
+import Metal
+
+extension MetalHost {
+    // DXGI_FORMAT_R8G8B8A8_UNORM, _SRGB and B8G8R8A8_UNORM, _SRGB.
+    func target(width: Int, height: Int, format: UInt32) -> MTLTexture? {
+        let pixel: MTLPixelFormat
+        switch format {
+        case 28: pixel = .rgba8Unorm
+        case 29: pixel = .rgba8Unorm_srgb
+        case 87: pixel = .bgra8Unorm
+        case 91: pixel = .bgra8Unorm_srgb
+        default: return nil
+        }
+        guard (1...16384).contains(width), (1...16384).contains(height) else { return nil }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixel,
+                    width: width, height: height, mipmapped: false)
+        d.storageMode = .private
+        d.usage = [.renderTarget, .shaderRead]
+        return device.makeTexture(descriptor: d)
+    }
+    func clear(_ target: MTLTexture, to rgba: SIMD4<Float>, on cmd: MTLCommandBuffer) -> Bool {
+        guard target.usage.contains(.renderTarget), cmd.status == .notEnqueued else { return false }
+        let pass = MTLRenderPassDescriptor()
+        let color = pass.colorAttachments[0]!
+        color.texture = target
+        color.loadAction = .clear
+        color.storeAction = .store
+        color.clearColor = MTLClearColorMake(Double(rgba.x),Double(rgba.y),Double(rgba.z),Double(rgba.w))
+        guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return false }
+        enc.endEncoding()
+        return true
+    }
+    func copyPixels(_ target: MTLTexture, into dst: MTLBuffer, pitch: Int,
+                    on cmd: MTLCommandBuffer) -> Bool {
+        guard [.rgba8Unorm,.rgba8Unorm_srgb,.bgra8Unorm,.bgra8Unorm_srgb].contains(target.pixelFormat),
+              target.textureType == .type2D, target.sampleCount == 1,
+              pitch >= target.width * 4, pitch % 256 == 0, dst.length / pitch >= target.height,
+              cmd.status == .notEnqueued, let enc = cmd.makeBlitCommandEncoder() else { return false }
+        enc.copy(from: target, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x:0,y:0,z:0),
+                 sourceSize: MTLSize(width: target.width,height: target.height,depth:1),
+                 to: dst, destinationOffset: 0, destinationBytesPerRow: pitch,
+                 destinationBytesPerImage: pitch * target.height)
+        enc.endEncoding()
+        return true
+    }
+}
