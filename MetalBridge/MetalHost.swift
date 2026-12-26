@@ -116,3 +116,62 @@ extension MetalHost {
         return true
     }
 }
+
+extension MetalHost {
+    enum DrawError: Error { case invalid, unavailable }
+    func makePipeline(source: String, vertex: String, fragment: String,
+                      format: MTLPixelFormat) throws -> MTLRenderPipelineState {
+        let opts = MTLCompileOptions()
+        opts.fastMathEnabled = false
+        let lib = try device.makeLibrary(source: source, options: opts)
+        guard let vs = lib.makeFunction(name: vertex), let ps = lib.makeFunction(name: fragment)
+            else { throw DrawError.invalid }
+        let desc = MTLRenderPipelineDescriptor()
+        desc.vertexFunction = vs
+        desc.fragmentFunction = ps
+        let layout = MTLVertexDescriptor()
+        for (index, entry) in [(MTLVertexFormat.float3,0),(.float4,12),(.float2,28)].enumerated() {
+            layout.attributes[index].format = entry.0
+            layout.attributes[index].offset = entry.1
+            layout.attributes[index].bufferIndex = 0
+        }
+        layout.layouts[0].stride = 36
+        layout.layouts[0].stepFunction = .perVertex
+        desc.vertexDescriptor = layout
+        desc.colorAttachments[0].pixelFormat = format
+        return try device.makeRenderPipelineState(descriptor: desc)
+    }
+    func drawTriangles(_ pipe: MTLRenderPipelineState, in cmd: MTLCommandBuffer,
+                       target: MTLTexture, vertices: [Float], constants: [UInt32],
+                       pool: [SIMD4<Float>], offsets: [UInt32]) throws {
+        guard cmd.status == .notEnqueued, target.usage.contains(.renderTarget),
+              !vertices.isEmpty, vertices.count % 27 == 0,
+              constants.count == 12, !offsets.isEmpty, offsets.count <= 1000000,
+              pool.count >= 3, offsets.allSatisfy({Int($0) <= pool.count - 3}),
+              Int(min(constants[8] >> 5,999999)) < offsets.count else { throw DrawError.invalid }
+        func upload<T>(_ values: [T]) throws -> MTLBuffer {
+            try values.withUnsafeBytes { raw in
+                guard let p = raw.baseAddress, raw.count <= device.maxBufferLength,
+                      let b = device.makeBuffer(bytes: p, length: raw.count, options: .storageModeShared)
+                    else { throw DrawError.unavailable }
+                return b
+            }
+        }
+        let v = try upload(vertices), root = try upload(constants)
+        let heap = try upload(pool), indices = try upload(offsets)
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .load
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = cmd.makeRenderCommandEncoder(descriptor: pass) else { throw DrawError.unavailable }
+        encoder.setRenderPipelineState(pipe)
+        encoder.setVertexBuffer(v,offset: 0,index: 0)
+        encoder.setFragmentBuffer(root,offset: 0,index: 0)
+        encoder.setFragmentBuffer(heap,offset: 0,index: 1)
+        encoder.setFragmentBuffer(indices,offset: 0,index: 2)
+        var count = UInt32(offsets.count)
+        encoder.setFragmentBytes(&count,length: 4,index: 3)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertices.count/9)
+        encoder.endEncoding()
+    }
+}
