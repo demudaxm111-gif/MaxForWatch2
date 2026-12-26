@@ -175,3 +175,23 @@ extension MetalHost {
         encoder.endEncoding()
     }
 }
+
+extension MetalHost {
+    func newTimeline(initial: UInt64) -> MTLSharedEvent? {
+        guard let timeline = device.makeSharedEvent() else { return nil }
+        timeline.signaledValue = initial
+        return timeline
+    }
+}
+
+@_cdecl("vi_fence_open")
+public func fenceOpen(_ p: UnsafeMutableRawPointer?, _ initial: UInt64, _ flags: UInt32) -> UnsafeMutableRawPointer? {
+    guard let p = p, flags <= 1 else { return nil }
+    let host = Unmanaged<MetalHost>.fromOpaque(p).takeUnretainedValue()
+    guard let event = host.newTimeline(initial: initial) else { return nil }
+    return Unmanaged<AnyObject>.passRetained(event).toOpaque()
+}
+@_cdecl("vi_fence_close")
+public func fenceClose(_ p: UnsafeMutableRawPointer?) {
+    if let p = p { Unmanaged<AnyObject>.fromOpaque(p).release() }
+}
