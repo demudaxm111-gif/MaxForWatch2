@@ -85,3 +85,62 @@ final class ArchiveSource {
         return bytes
     }
 }
+
+import Foundation
+import Metal
+
+// Bounded, single-flight staging for raw archive reads. The consumer gets a
+// private buffer only after every chunk has arrived. No texture interpretation.
+actor ArchiveStaging {
+    enum Failure: Error { case badRange, busy, allocation, command }
+    private let source: ArchiveSource
+    private let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private var active = false
+    private let ceiling = 32 * 1024 * 1024
+    init(source: ArchiveSource, device: MTLDevice) throws {
+        guard let q = device.makeCommandQueue() else { throw Failure.allocation }
+        self.source = source
+        self.device = device
+        self.queue = q
+    }
+
+    func load(file: String, offset: UInt64, length: Int) async throws -> MTLBuffer {
+        guard !active else { throw Failure.busy }
+        guard length > 0, length <= ceiling, offset <= UInt64.max - UInt64(length) else {
+            throw Failure.badRange
+        }
+        active = true
+        defer { active = false }
+        let stride = min(1048576, (length + 3) & ~3)
+        guard let shared = device.makeBuffer(length: stride, options: .storageModeShared),
+              let dest = device.makeBuffer(length: (length + 3) & ~3, options: .storageModePrivate)
+        else { throw Failure.allocation }
+        var pos = 0
+        while pos < length {
+            try Task.checkCancellation()
+            let n = min(stride, length - pos)
+            let chunk = try await source.read(file, offset: offset + UInt64(pos), size: n)
+            let aligned = (n + 3) & ~3
+            guard chunk.count == n else { throw Failure.badRange }
+            chunk.copyBytes(to: shared.contents().assumingMemoryBound(to: UInt8.self), count: n)
+            if aligned != n {
+                memset(shared.contents().advanced(by: n), 0, aligned - n)
+            }
+            guard let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder()
+            else { throw Failure.command }
+            blit.copy(from: shared, sourceOffset: 0, to: dest, destinationOffset: pos, size: aligned)
+            blit.endEncoding()
+            try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+                cb.addCompletedHandler { result in
+                    if result.status == .completed { done.resume() }
+                    else { done.resume(throwing: Failure.command) }
+                }
+                cb.commit()
+            }
+            pos += n
+        }
+        try Task.checkCancellation()
+        return dest
+    }
+}
