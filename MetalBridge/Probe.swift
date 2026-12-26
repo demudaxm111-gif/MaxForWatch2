@@ -47,6 +47,34 @@ import Foundation
             }
         }
 
-        print("GPU PASS: four texture formats, five queues and complete readback")
+let sampleSource = """
+        #include <metal_stdlib>
+        using namespace metal;
+        struct Attributes { float3 xyz [[attribute(0)]]; float4 tint [[attribute(1)]]; float2 coord [[attribute(2)]]; };
+        struct Pass { float4 clip [[position]]; float2 coord; float4 tint; };
+        vertex Pass testVertex(Attributes v [[stage_in]]) {
+            return {float4(v.xyz,1.0), v.coord, v.tint};
+        }
+        fragment float4 testPixel(Pass payload [[stage_in]], constant uint *choice [[buffer(0)]],
+          device const float4 *palette [[buffer(1)]], device const uint *table [[buffer(2)]],
+          constant uint &n [[buffer(3)]]) {
+            if (choice[0]>=n) return float4(0);
+            return float4(payload.coord.x, palette[table[choice[0]]].y, payload.tint.z, 1.0);
+        }
+        """
+        let canvas = host.target(width:64,height:64,format:28)!
+        let pipeline = try! host.makePipeline(source:sampleSource,vertex:"testVertex",fragment:"testPixel",format:.rgba8Unorm)
+        let draw = host.begin(queue:queueCreate(ptr,0),allocator:allocatorCreate(ptr,0))!
+        precondition(host.clear(canvas,to:SIMD4<Float>(0,0,0,1),on:draw))
+        let points:[Float] = [-1,-1,0, 0,0,1,1, 0,0, 1,-1,0, 0,0,1,1, 0,0, 0,1,0, 0,0,1,1, 0,0]
+        try! host.drawTriangles(pipeline,in:draw,target:canvas,vertices:points,
+             constants:Array(repeating:0,count:12),pool:[SIMD4<Float>(0,1,0,0),.zero,.zero],offsets:[0])
+        precondition(host.copyPixels(canvas,into:host.scratch,pitch:256,on:draw))
+        draw.commit()
+        draw.waitUntilCompleted()
+        precondition(draw.status == .completed)
+        let pixels = host.scratch.contents().assumingMemoryBound(to:UInt32.self)
+        precondition(pixels[32*64+32] == 0xffffff00 && pixels[0] == 0xff000000)
+        print("GPU PASS: triangle readback, four texture formats, five queues and complete readback")
     }
 }
