@@ -56,7 +56,7 @@ struct Sketch:View {
  }
 }
 struct Calc:View {
- @State var a="",b="",op="+"
+ @State var a=""; @State var b=""; @State var op="+"
  var result:String{
   guard let x=Double(a.replacingOccurrences(of:",",with:".")),let y=Double(b.replacingOccurrences(of:",",with:".")) else{return "—"}
   if op=="÷" && y==0{return "Деление на ноль"}

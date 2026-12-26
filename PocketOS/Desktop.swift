@@ -138,7 +138,7 @@ struct Panel:View{
      }label:{Image(systemName:["xmark","minus","arrow.up.left.and.arrow.down.right"][i]).font(.system(size:8,weight:.black)).foregroundColor(.black.opacity(0.62)).frame(width:17,height:17).background([Color.red,.yellow,.green][i],in:Circle()).frame(width:30,height:40)}
       .accessibilityLabel(["Закрыть","Свернуть","Развернуть"][i])
     }
-    HStack{Spacer();Text(tile.rawValue).font(.subheadline.bold());Spacer();Image(systemName:"line.3.horizontal").foregroundColor(.secondary)}.frame(height:44).contentShape(Rectangle())
+    HStack{Spacer();Text(tile.rawValue).font(.subheadline.bold());Spacer();Image(systemName:"line.3.horizontal").foregroundColor(.secondary)}.frame(height:44).contentShape(Rectangle()).onTapGesture{d.focus(tile)}
      .gesture(DragGesture().updating($drag){v,s,_ in s=v.translation}.onEnded{v in
       offset=CGSize(width:bounded(offset.width+v.translation.width,x),height:bounded(offset.height+v.translation.height,y));d.focus(tile)
      })
@@ -149,7 +149,7 @@ struct Panel:View{
    .clipShape(RoundedRectangle(cornerRadius:big ? 0:23)).overlay(RoundedRectangle(cornerRadius:big ? 0:23).stroke(.white.opacity(0.2)))
    .shadow(color:.black.opacity(0.34),radius:22,y:11)
    .offset(x:bounded(offset.width+drag.width,x),y:bounded(offset.height+drag.height,y))
-   .simultaneousGesture(TapGesture().onEnded{if d.order.contains(tile) && !d.hidden.contains(tile){d.focus(tile)}})
+   
  }
  @ViewBuilder var content:some View{
   switch tile {

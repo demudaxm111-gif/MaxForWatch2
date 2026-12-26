@@ -23,8 +23,8 @@ func qr(_ text:String)->UIImage? {
  return UIImage(cgImage:cg)
 }
 final class Room: ObservableObject {
- @Published var url="",note="",connected=false, second=false
- @Published var mode=0,tilt=false,axis=0.0
+ @Published var url=""; @Published var note=""; @Published var connected=false; @Published var second=false
+ @Published var mode=0; @Published var tilt=false; @Published var axis=0.0
  var peer=0.0,round=0,started=false
  var listener:NWListener?
  var clients=[ObjectIdentifier:NWConnection]()

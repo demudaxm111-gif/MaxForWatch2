@@ -91,7 +91,7 @@ struct Browser:View{
 }
 struct Shell:View{
  @EnvironmentObject var desk:Desk
- @State var input="",log="PocketOS 1.0  •  help — команды"
+ @State var input=""; @State var log="PocketOS 1.0  •  help — команды"
  func run(){
   let cmd=input.trimmingCharacters(in:.whitespacesAndNewlines)
   log+="\n$ "+cmd+"\n";input=""
@@ -121,7 +121,7 @@ struct Shell:View{
 }
 struct Assistant:View{
  @EnvironmentObject var desk:Desk
- @State var ask="",answer="Могу открыть приложения и найти файлы. Для вопросов нужен доступный на устройстве ИИ Apple или веб-чат.",busy=false
+ @State var ask=""; @State var answer="Могу открыть приложения и найти файлы. Для вопросов нужен доступный на устройстве ИИ Apple или веб-чат."; @State var busy=false
  func send(){
   let q=ask.trimmingCharacters(in:.whitespacesAndNewlines)
   guard !busy,!q.isEmpty else{return};ask=""
