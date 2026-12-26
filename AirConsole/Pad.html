@@ -1,0 +1,17 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><title>AirConsole • Игрок 2</title>
+<style>*{box-sizing:border-box;touch-action:none;user-select:none}body{margin:0;background:#0a1023;color:white;font:600 18px system-ui;text-align:center}h1{color:#45dffd;font-size:24px;margin:8vh 0 1vh}#pad{margin:6vh auto;width:92vw;height:48vh;border-radius:40px;background:#122c42;display:flex;align-items:center;justify-content:space-between;padding:5vw;font-size:40px;position:relative}i{position:absolute;left:50%;transform:translateX(-50%);width:20vmin;height:20vmin;border-radius:50%;background:#45dffd;box-shadow:0 0 40px #45dffd55}small{color:#c1cef0}</style>
+<h1>ИГРОК 02</h1><div id="status">Подключаюсь…</div><div id="pad">‹<i></i>›</div><small>Удерживай слева или справа</small>
+<script>
+const pad=document.querySelector('#pad'),dot=document.querySelector('i'),msg=document.querySelector('#status'),key=Math.random().toString(36).slice(2);
+let x=0;
+function move(e){const r=pad.getBoundingClientRect();x=Math.max(-1,Math.min(1,(e.clientX-r.left-r.width/2)/(r.width*.34)));dot.style.left=(50+x*33)+'%'}
+pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);move(e)};
+pad.onpointermove=e=>{if(pad.hasPointerCapture(e.pointerId))move(e)};
+pad.onlostpointercapture=window.onblur=()=>{x=0;dot.style.left='50%'};
+async function tick(){
+ let delay=35,ac=new AbortController(),timer=setTimeout(()=>ac.abort(),1500);
+ try{let r=await fetch('__ROOM__/move/'+key+'/'+x.toFixed(2),{signal:ac.signal,cache:'no-store'});let t=await r.text();if(!r.ok)throw Error();msg.textContent=t==='busy'?'Место занято':'На связи';if(t==='busy')delay=900}
+ catch{msg.textContent='Ищу комнату…';delay=600}
+ finally{clearTimeout(timer);setTimeout(tick,delay)}
+}tick()
+</script></html>

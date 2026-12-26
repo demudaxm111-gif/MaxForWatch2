@@ -1,9 +1,0 @@
-out/
-Payload/
-*.ipa
-*.xcodeproj/
-.venv/
-*.db
-*.db-*
-.env
-__pycache__/

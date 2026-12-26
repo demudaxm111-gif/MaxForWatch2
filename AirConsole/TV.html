@@ -1,0 +1,87 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AirConsole • ТВ</title>
+<style>*{box-sizing:border-box}body{margin:0;overflow:hidden;background:#070b17;color:white;font:600 3vmin system-ui}canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}#lobby{position:fixed;inset:0;display:flex;align-items:center;justify-content:space-evenly;background:radial-gradient(ellipse at 14% 65%,#182b43dd,transparent 75%)}h1{font-size:7vw;margin:2vh 0;letter-spacing:-.06em}strong{color:#c3ff4c;letter-spacing:.23em}main{max-width:59vw}aside{font-size:2.2vmin;text-align:center}img{display:block;width:22vw;padding:1.3vw;background:white;margin:3vh auto;border-radius:1vw}#warn{position:absolute;top:0;width:100%;text-align:center;background:#ef8432;color:#121723}#full{position:absolute;right:1vw;bottom:1vh;background:#182237;color:white;border:none;border-radius:10px;font-size:2vmin;padding:1vmin}</style>
+<canvas width="1280" height="720"></canvas><div id="lobby"><main><strong>AIRCONSOLE</strong><h1 id="name">Загрузка…</h1><div id="help"></div><p style="color:#9eb2d1">Нажми «Начать игру» на iPhone</p></main><aside>Второй геймпад<img src="data:image/png;base64,__QR__"><span id="peer"></span></aside></div><div id="warn"></div><button id="full">⛶</button>
+<script>
+const $=s=>document.querySelector(s),c=$('canvas'),g=c.getContext('2d'),green='#c3ff4c',blue='#43e1ff',red='#ff8057';
+let state=[0,0,0,0,0,0],last=0,run=-1,T=0,prev=0,finish='',p=[],ball={},rocks=[],timer=0,trail=[],grace=0;
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+$('#full').onclick=()=>{let e=document.documentElement;if(e.requestFullscreen)e.requestFullscreen().catch(()=>{})};
+async function poll(){
+ let wait=30,ctl=typeof AbortController!=='undefined'?new AbortController():null,timeout=setTimeout(()=>{if(ctl)ctl.abort()},1200);
+ try{
+  let res=await fetch('__ROOM__/state/__KEY__',ctl?{cache:'no-store',signal:ctl.signal}:{cache:'no-store'});
+  if(!res.ok)throw Error();state=await res.json();last=performance.now();
+  if(run!==state[0]){run=state[0];reset()}
+  $('#name').textContent=state[1]?'Звёздная трасса':'Неоновая дуэль';
+  $('#help').textContent=state[1]?'Уклоняйся от метеоритов. У каждого три жизни.':'Двигай ракетку влево и вправо. Победа до пяти.';
+  $('#peer').textContent=state[4]?'Игрок 2 на связи':location.host+'__ROOM__/pad';
+  $('#lobby').style.display=state[2]?'none':'flex';
+ }catch(e){wait=500}finally{clearTimeout(timeout);setTimeout(poll,wait)}
+}
+function serve(dir){ball={x:640,y:360,vx:(Math.random()-.5)*460,vy:dir*355};grace=.75;trail=[]}
+function reset(){T=0;finish='';rocks=[];timer=.2;p=[0,1].map(i=>({x:state[1]?(i?850:430):640,score:0,lives:3,shield:0}));serve(1)}
+function duel(dt){
+ for(let i=0;i<2;i++){
+  let dir=i?(state[4]?state[5]:clamp((ball.x-p[1].x)/110,-.68,.68)):state[3];
+  p[i].x=clamp(p[i].x+dt*dir*805,167,1113)
+ }
+ if(grace>0){grace-=dt;return}
+ ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;
+ if(ball.x<80||ball.x>1200){ball.x=clamp(ball.x,80,1200);ball.vx*=-1}
+ let i=ball.vy>0?0:1,d=(ball.x-p[i].x)/111;
+ if(Math.abs(d)<=1&&(i?ball.y<=132&&ball.y>=116:ball.y>=588&&ball.y<=604)){
+  ball.y=i?133:587;ball.vy=(i?1:-1)*Math.min(800,Math.abs(ball.vy)+35);ball.vx=d*520
+ }
+ if(ball.y<54||ball.y>666){let j=ball.y<54?0:1;if(++p[j].score===5)finish=j?(state[4]?'Победа голубых':'Победил компьютер'):'Победа зелёных';serve(j?1:-1)}
+ trail.push([ball.x,ball.y]);if(trail.length>24)trail.shift()
+}
+function race(dt){
+ timer-=dt;
+ if(timer<=0){
+  timer=Math.max(.24,.68-T*.009);rocks.push({x:112+Math.random()*1056,y:0,r:20+Math.random()*20,s:Math.min(670,240+T*10),a:Math.random()*6})
+ }
+ for(let m of rocks){m.y+=m.s*dt;m.a+=dt*1.3}
+ rocks=rocks.filter(m=>m.y<780);
+ let n=state[4]?2:1;
+ for(let i=0;i<n;i++){
+  let a=p[i];if(a.lives<=0)continue;
+  a.shield-=dt;a.x=clamp(a.x+dt*690*state[i?5:3],100,1180);
+  for(let m of rocks)if(a.shield<=0&&Math.hypot(a.x-m.x,587-m.y)<m.r+18){a.lives--;a.shield=1.3}
+ }
+ if(n===1&&p[0].lives<=0)finish='Твой рекорд раунда: '+Math.floor(T)+' с';
+ if(n===2&&(!p[0].lives||!p[1].lives))finish=p[0].lives===p[1].lives?'Ничья':p[0].lives?'Победа зелёных':'Победа голубых'
+}
+function text(s,x,y,size,color='white'){g.fillStyle=color;g.textAlign='center';g.font='bold '+size+'px system-ui, sans-serif';g.fillText(s,x,y)}
+function stroke(x,y,X,Y,color,w){g.lineWidth=w;g.lineCap='round';g.strokeStyle=color;g.beginPath();g.moveTo(x,y);g.lineTo(X,Y);g.stroke()}
+function dot(x,y,r,color){g.fillStyle=color;g.beginPath();g.arc(x,y,r,0,Math.PI*2);g.fill()}
+function draw(){
+ g.fillStyle='#070b17';g.fillRect(0,0,1280,720);
+ let bg=g.createRadialGradient(640,400,30,640,400,670);bg.addColorStop(0,'#182c48');bg.addColorStop(1,'#090d1b');g.fillStyle=bg;g.fillRect(65,64,1150,592);
+ for(let i=0;i<130;i++)dot(70+(i*877)%1140,70+((i*i*327+T*(state[1]?158:5))%580),i%3*.65,'#6584a6');
+ text('AIRCONSOLE',640,41,20,'#aab5d6');
+ for(let x of [65,1215])stroke(x,64,x,656,'#395273',3);
+ if(!state[1]){
+  stroke(66,360,1214,360,'#3b516d',2);g.lineWidth=2;g.beginPath();g.arc(640,360,102,0,Math.PI*2);g.stroke();
+  for(let i=0;i<2;i++){let a=p[i],y=i?109:611,col=i?blue:green;
+   text((i?(state[4]?'P2':'CPU'):'P1')+'    '+a.score,i?1080:200,43,28,col);
+   g.shadowColor=col;g.shadowBlur=22;stroke(a.x-94,y,a.x+94,y,col,18);g.shadowBlur=0}
+  trail.forEach(([x,y],i)=>dot(x,y,i*.46,'#c7eaff33'));dot(ball.x,ball.y,14,'white')
+ }else{
+  for(let m of rocks){g.save();g.translate(m.x,m.y);g.rotate(m.a);g.fillStyle='#ab4f3e';g.strokeStyle=red;g.beginPath();for(let i=0;i<9;i++){let a=i*6.283/9,r=m.r*(1-.18*(i%2));g.lineTo(Math.cos(a)*r,Math.sin(a)*r)}g.closePath();g.fill();g.stroke();dot(6,7,7,'#83332e');g.restore()}
+  text(Math.floor(T)+' с',640,700,27)
+  for(let i=0;i<(state[4]?2:1);i++){let a=p[i],col=i?blue:green;
+   text('P'+(i+1)+'   '+'♥ '.repeat(a.lives),i?1040:200,43,28,col)
+   if(a.shield>0&&Math.floor(T*12)%2)continue;
+   g.fillStyle=col;g.beginPath();g.moveTo(a.x,550);g.lineTo(a.x+26,611);g.lineTo(a.x,602);g.lineTo(a.x-26,611);g.closePath();g.fill();stroke(a.x,611,a.x,625+8*Math.sin(T*49),col,7)}
+ }
+ if(finish){g.fillStyle='#050914df';g.fillRect(0,230,1280,260);text(finish,640,350,48);text('Нажми «Заново» на iPhone',640,410,25,green)}
+}
+function frame(t){
+ let dt=Math.max(0,Math.min((t-prev)/1000,.06));prev=t;
+ let offline=!last||performance.now()-last>1400;
+ $('#warn').textContent=offline?'Жду iPhone… Оставь AirConsole открытым':'';
+ while(!offline&&state[2]&&!finish&&dt>0){let d=Math.min(1/120,dt);T+=d;(state[1]?race:duel)(d);dt-=d}
+ draw();requestAnimationFrame(frame)
+}
+reset();poll();requestAnimationFrame(frame)
+</script></html>
