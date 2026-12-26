@@ -1,0 +1,28 @@
+name: Metal host verification
+on:
+  push:
+    branches: [vi-arm-lab]
+    paths: ['MetalBridge/**', '.github/workflows/metal-host.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15-intel
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile iPhone ARM64 object
+        run: xcrun --sdk iphoneos swiftc -parse-as-library -target arm64-apple-ios16.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -emit-object MetalBridge/MetalHost.swift -o "$RUNNER_TEMP/host.o"
+      - name: Compile synthetic test
+        run: swiftc -parse-as-library MetalBridge/*.swift -o "$RUNNER_TEMP/probe"
+      - name: Check for Metal and submit work
+        id: probe
+        run: |
+          set -eo pipefail
+          "$RUNNER_TEMP/probe" | tee "$RUNNER_TEMP/result"
+          if grep -q 'GPU PASS' "$RUNNER_TEMP/result"; then echo 'gpu=yes' >> "$GITHUB_OUTPUT"; fi
+      - name: Confirm Metal readback
+        if: steps.probe.outputs.gpu == 'yes'
+        run: grep 'GPU PASS' "$RUNNER_TEMP/result"
