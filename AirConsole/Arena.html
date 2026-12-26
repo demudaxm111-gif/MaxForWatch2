@@ -1,0 +1,144 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>AirConsole • Арена</title><style>
+*{box-sizing:border-box;touch-action:none;user-select:none;-webkit-user-select:none}body{margin:0;background:#070c16;color:white;font-family:system-ui,sans-serif;overflow:hidden}canvas{display:block;position:absolute;inset:0;width:100%;height:100%}
+#cover{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#040917ad;backdrop-filter:blur(7px)}
+section{text-align:center;max-width:85%;padding:12px}h1{font-size:clamp(22px,6vmin,50px);margin:8px 0}p{font-size:clamp(13px,3vmin,19px);color:#cfdef1;max-width:520px;margin:10px auto 18px}strong{color:#b9fb55;letter-spacing:4px;font-size:11px}button{border:none;background:#b9fb55;color:#0b1a22;border-radius:25px;font-size:15px;font-weight:700;padding:12px 23px;margin:5px}button+button{background:#26415c;color:white}#pause{position:absolute;right:12px;top:7px;padding:5px 12px;background:#25364e;color:white;font-size:14px}
+</style><canvas></canvas><button id="pause">Ⅱ</button>
+<div id="cover"><section><strong>AIRCONSOLE</strong><h1></h1><p></p><aside id="join" style="display:none"><img id="qr" style="width:22vmin;border:8px solid white"><br><small id="addr"></small></aside><div id="btns"><button id="two">Вдвоём</button><button id="one">Против бота</button></div></section></div>
+<script>
+const $=q=>document.querySelector(q),c=$('canvas'),g=c.getContext('2d'),W=1000,H=540,colors=['#c6ff51','#41dffb'];
+const room='__ROOM__',ticket='__KEY__',remote=room.startsWith('/');
+let tank=location.hash!=='#ball',xscale=1,flip=false,offx=0,offy=0,paused=true,bot=false,players=[],shots=[],walls=[],parts=[],ball,scores=[0,0],keys=[[0,0],[0,0]],sticks={},gameTime=0,freeze=0,last=0,msg='',run=-1,connected=0,match=false;
+const clamp=(x,l,h)=>Math.max(l,Math.min(x,h)),length=(x,y)=>Math.hypot(x,y);
+function size(){
+ let w=innerWidth,h=innerHeight,d=Math.min(devicePixelRatio||1,2);c.width=Math.round(w*d);c.height=Math.round(h*d);
+ flip=w<h;if(flip)[w,h]=[h,w];xscale=Math.min(w/W,h/H);offx=(w-W*xscale)/2;offy=(h-H*xscale)/2;
+ g.setTransform(d,0,0,d,0,0);if(flip){g.translate(h,0);g.rotate(Math.PI/2)}g.translate(offx,offy);g.scale(xscale,xscale);clearInput()
+}
+function clearInput(){sticks={};keys=[[0,0],[0,0]]}
+function pos(e){return [((flip?e.clientY:e.clientX)-offx)/xscale,((flip?innerWidth-e.clientX:e.clientY)-offy)/xscale]}
+c.onpointerdown=e=>{
+ if(remote||paused)return;
+ let [x,y]=pos(e),i=x<W/2?0:1;
+ if((i===1&&bot)||Object.values(sticks).some(v=>v.i===i))return;
+ c.setPointerCapture(e.pointerId);sticks[e.pointerId]={i,x,y}
+}
+c.onpointermove=e=>{
+ let s=sticks[e.pointerId];if(!s)return;
+ let [x,y]=pos(e),dx=x-s.x,dy=y-s.y,k=Math.max(57,length(dx,dy));keys[s.i]=[dx/k,dy/k]
+}
+c.onpointerup=c.onpointercancel=c.onlostpointercapture=e=>{let s=sticks[e.pointerId];if(s){keys[s.i]=[0,0];delete sticks[e.pointerId]}}
+function resetRound(){
+ players=[0,1].map(i=>({x:i?850:150,y:270,a:i?Math.PI:0,h:4,cool:.45,vx:0,vy:0,flash:0}));
+ ball={x:500,y:270,vx:0,vy:0};shots=[];walls=[];freeze=.75;
+ if(tank){
+ for(let x of [285,660])for(let y of [128,330])walls.push({x,y,w:55,h:90,hp:4});
+ for(let y of [75,405])walls.push({x:443,y,w:114,h:60,hp:6});
+ }
+}
+function show(title,tip,resume=false){
+ paused=true;clearInput();$('#cover').style.display='flex';$('h1').textContent=title;$('p').textContent=tip;
+ $('#two').textContent=resume?'Продолжить':'Вдвоём';$('#one').textContent=resume?'Сначала':'Против бота';$('#btns').style.display=remote?'none':'block';
+ $('#two').onclick=()=>{if(resume){paused=false;$('#cover').style.display='none'}else start(false)};
+ $('#one').onclick=()=>resume?menu():start(true)
+}
+function menu(){
+ show(tank?'Бронеарена':'Турбофутбол',remote?'Нажми «Начать игру» на iPhone.':(tank?'Двигай танк, он целится и стреляет сам. Стены рушатся. До трёх побед.':'Толкай мяч в ворота соперника. До пяти голов.')+' У каждого своя половина экрана для джойстика. Удобнее повернуть телефон.')
+}
+function start(b){bot=b;scores=[0,0];gameTime=0;parts=[];resetRound();paused=false;match=true;$('#cover').style.display='none'}
+function pause(){if(!paused&&!remote)show('Пауза','Матч приостановлен',true)}
+$('#pause').onclick=pause;if(remote){$('#pause').style.display='none';$('#join').style.display='block';$('#qr').src='data:image/png;base64,__QR__';$('#addr').textContent=location.host+room+'/pad';}
+document.onvisibilitychange=()=>{if(document.hidden)pause()};
+function spark(x,y,col,n){for(let i=0;i<n;i++){let a=Math.random()*6.28,s=35+Math.random()*200;parts.push({x,y,vx:s*Math.cos(a),vy:s*Math.sin(a),life:.15+Math.random()*.3,col})}}
+function goal(i){scores[i]++;if(scores[i]>=(tank?3:5)){
+ match=false;show((bot&&i?'Бот победил':(i?'Голубой победил':'Зелёный победил')),scores.join(' : ')+(remote?'  •  Нажми «Заново» на iPhone':''))
+ }else resetRound()}
+function barrier(o,r){
+ o.x=clamp(o.x,34+r,966-r);o.y=clamp(o.y,58+r,510-r);
+ for(let a of walls){if(!a.hp)continue;let dx=o.x-clamp(o.x,a.x,a.x+a.w),dy=o.y-clamp(o.y,a.y,a.y+a.h),d=length(dx,dy);if(d>0&&d<r){o.x+=dx*(r/d-1);o.y+=dy*(r/d-1)}}
+}
+function update(dt){
+ gameTime+=dt;
+ for(let p of parts){p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt}parts=parts.filter(p=>p.life>0);
+ if(freeze>0){freeze-=dt;return}
+ if(bot){
+ let a=players[1],t=players[0],x=tank?clamp(t.x+220,500,860):ball.x+((a.x<ball.x-12)?75:-8);
+ let y=tank?t.y+Math.sin(gameTime*2.6)*145:ball.y+(a.x<ball.x-12?(ball.y>270?-90:90):0);
+ let d=Math.max(95,length(x-a.x,y-a.y));keys[1]=[(x-a.x)*.8/d,(y-a.y)*.8/d]
+ }
+ players.forEach((a,i)=>{
+ let [dx,dy]=keys[i],v=tank?210:330,t=players[1-i];
+ a.vx+=(v*dx-a.vx)*dt*13;a.vy+=(v*dy-a.vy)*dt*13;a.x+=a.vx*dt;a.y+=a.vy*dt;barrier(a,24);
+ a.a=tank?Math.atan2(t.y-a.y,t.x-a.x):Math.atan2(a.vy,a.vx);a.cool-=dt;a.flash-=dt;
+ if(tank&&a.cool<=0){let u=Math.cos(a.a),v=Math.sin(a.a);shots.push({x:a.x+26*u,y:a.y+26*v,vx:510*u,vy:510*v,i,life:1.95});a.cool=.7;spark(a.x+36*u,a.y+36*v,'#fff',4)}
+ });
+ let [a,b]=players,dx=a.x-b.x,dy=a.y-b.y,dist=length(dx,dy)||.001;
+ if(dist<49){for(let j=0;j<2;j++){let k=(j?-1:1)*(49-dist)/2/dist;players[j].x+=dx*k;players[j].y+=dy*k;barrier(players[j],24)}}
+ if(tank){
+ for(let s of shots){
+ s.x+=s.vx*dt;s.y+=s.vy*dt;s.life-=dt;
+ if(s.x<34||s.x>966||s.y<58||s.y>510){s.life=0;continue}
+ for(let w of walls)if(w.hp&&s.x>=w.x-4&&s.x<=w.x+w.w+4&&s.y>=w.y-4&&s.y<=w.y+w.h+4){w.hp--;s.life=0;spark(s.x,s.y,'#ffaf64',w.hp?6:24);break}
+ let t=players[1-s.i];
+ if(s.life>0&&length(s.x-t.x,s.y-t.y)<29){s.life=0;t.h--;t.flash=.16;spark(t.x,t.y,colors[1-s.i],20);if(t.h<=0){goal(s.i);return}}
+ }
+ shots=shots.filter(s=>s.life>0)
+ }else{
+ let b=ball;b.x+=b.vx*dt;b.y+=b.vy*dt;b.vx*=1-.6*dt;b.vy*=1-.6*dt;
+ for(let a of players){
+ let x=b.x-a.x,y=b.y-a.y,d=length(x,y)||.01;
+ if(d<43){x/=d;y/=d;let v=clamp(225+1.34*Math.max(0,a.vx*x+a.vy*y),225,700);
+ b.x=a.x+x*43;b.y=a.y+y*43;b.vx=x*v;b.vy=y*v;spark(b.x,b.y,'white',6)}
+ }
+ if(b.y<76||b.y>492){b.y=clamp(b.y,76,492);b.vy*=-.94}
+ if(b.x<52||b.x>948){
+ if(b.y>198&&b.y<370){goal(b.x>500?0:1);return}
+ b.x=clamp(b.x,52,948);b.vx*=-.94
+ }
+ }
+}
+function circle(x,y,r,col){g.fillStyle=col;g.beginPath();g.arc(x,y,r,0,6.284);g.fill()}
+function box(x,y,w,h,col){g.fillStyle=col;g.fillRect(x,y,w,h)}
+function text(s,x,y,n,col){g.fillStyle=col;g.textAlign='center';g.font='bold '+n+'px system-ui';g.fillText(s,x,y)}
+function draw(){
+ box(0,0,1000,540,'#070c16');box(31,55,938,458,'#445471');box(34,58,932,452,tank?'#172438':'#0e3141');
+ for(let i=0;i<16;i++){box(34+i*58,58,1,452,'#ffffff10');box(34,58+29*i,932,1,'#ffffff0a')}
+ box(499,58,2,452,'#ffffff36');g.strokeStyle='#ffffff33';g.lineWidth=3;g.beginPath();g.arc(500,284,79,0,Math.PI*2);g.stroke();
+ if(!tank){box(19,198,18,172,colors[0]);box(963,198,18,172,colors[1]);circle(ball.x,ball.y,18,'white');circle(ball.x,ball.y,8,'#8a9fb6')}
+ for(let w of walls)if(w.hp){
+ box(w.x,w.y+6,w.w,w.h,'#08131e');box(w.x,w.y,w.w,w.h,'#6a5c55');box(w.x,w.y,w.w,5,'#ffb96f');
+ for(let j=0;j<w.hp;j++)box(w.x+5+j*9,w.y+11,5,6,'#ffb96f')
+ }
+ players.forEach((a,i)=>{
+ let col=colors[i];g.save();g.translate(a.x,a.y);
+ circle(2,5,27,'#0005');g.shadowColor=col;g.shadowBlur=13;
+ if(tank){
+ g.rotate(a.a);for(let y of [-21,11])box(-24,y,48,10,col);
+ box(-19,-15,37,30,a.flash>0?'white':col);circle(0,0,13,'#152239');box(0,-4,35,8,'white')
+ }else{circle(0,0,25,col);circle(0,0,17,'#182336');g.rotate(a.a);box(3,-4,14,8,col)}
+ g.restore();
+ if(tank)for(let j=0;j<a.h;j++)box(a.x-22+j*12,a.y-35,9,4,col)
+ text((i===1&&bot?'CPU':'P'+(i+1))+'   '+scores[i],i?835:165,37,27,col)
+ });
+ for(let s of shots)circle(s.x,s.y,6,colors[s.i]);
+ for(let a of parts){g.globalAlpha=Math.min(1,a.life*5);circle(a.x,a.y,4,a.col)}g.globalAlpha=1;
+ text(tank?'ARMOR   /   03':'TURBO   /   05',500,33,18,'#b4c5df')
+ for(let s of Object.values(sticks)){circle(s.x,s.y,61,'#ffffff22');circle(s.x+keys[s.i][0]*53,s.y+keys[s.i][1]*53,22,colors[s.i])}
+ if(freeze>0&&!paused)text('СТАРТ',500,235,34,'white')
+}
+async function poll(){
+ try{let resp=await fetch(room+'/state/'+ticket,{cache:'no-store',signal:typeof AbortSignal!=='undefined'&&AbortSignal.timeout?AbortSignal.timeout(2000):undefined});if(!resp.ok)throw Error();
+ let a=await resp.json();connected=performance.now();tank=a[1]===2;
+ if(!a[2]){menu();run=-1}
+ else if(run!==a[0]){run=a[0];start(!a[4])}
+ bot=!a[4];keys=[[a[3],a[6]||0],[a[5],a[7]||0]]
+ }catch(e){}setTimeout(poll,38)
+}
+function frame(t){
+ let dt=clamp((t-last)/1000,0,.05);last=t;
+ let lag=remote&&performance.now()-connected>1400;
+ while(!paused&&!lag&&dt>0){let step=Math.min(dt,1/120);update(step);dt-=step}
+ draw();if(lag)text('Жду iPhone…',500,280,30,'white');requestAnimationFrame(frame)
+}
+window.onresize=size;size();resetRound();menu();if(remote)poll();requestAnimationFrame(frame)
+</script></html>

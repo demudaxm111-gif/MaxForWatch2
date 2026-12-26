@@ -5,7 +5,7 @@ import CoreImage.CIFilterBuiltins
 
 func wifi() -> String? {
  var ptr: UnsafeMutablePointer<ifaddrs>?
- guard getifaddrs(&ptr)==0, let first=ptr else {return nil}
+ guard getifaddrs(&ptr)==0, ptr != nil else {return nil}
  defer {freeifaddrs(ptr)}
  var it=ptr
  while let p=it {
@@ -25,6 +25,10 @@ func qr(_ text:String)->UIImage? {
 final class Room: ObservableObject {
  @Published var url=""; @Published var note=""; @Published var connected=false; @Published var second=false
  @Published var mode=0; @Published var tilt=false; @Published var axis=0.0
+ @Published var pcActive=false
+ @Published var buttons=Set<Int>()
+ var pcMode=false,pcLast=0.0,leftX=0.0,leftY=0.0,rightX=0.0,rightY=0.0,axisY=0.0,peerY=0.0
+ func releaseControls(){leftX=0;leftY=0;rightX=0;rightY=0;buttons=[];axis=0;axisY=0}
  var peer=0.0,round=0,started=false
  var listener:NWListener?
  var clients=[ObjectIdentifier:NWConnection]()
@@ -32,6 +36,8 @@ final class Room: ObservableObject {
  var motion=CMMotionManager()
  var clock:Double { ProcessInfo.processInfo.systemUptime }
  func refresh(){
+  let pc=pcLast>0 && clock-pcLast<1.2
+  if pcActive != pc {pcActive=pc;if !pc {releaseControls()}}
   let a=tv>0 && clock-tv<3,b=player>0 && clock-player<2
   if connected != a {connected=a}
   if second != b {second=b}
@@ -69,7 +75,7 @@ final class Room: ObservableObject {
   } catch {note=error.localizedDescription}
  }
  func stop(){
-  listener?.cancel();listener=nil
+  pcMode=false;pcLast=0;pcActive=false;releaseControls();listener?.cancel();listener=nil
   for c in clients.values {c.cancel()};clients.removeAll()
   url="";note="";tv=0;player=0;started=false;axis=0;refresh();setTilt(false)
   UIApplication.shared.isIdleTimerDisabled=false
@@ -113,23 +119,33 @@ final class Room: ObservableObject {
  func respond(_ path:String)->(String,String){
   let a=path.split(separator:"/").map(String.init)
   guard a.first==token,!url.isEmpty else{return ("","Комната не найдена")}
+  if pcMode {
+   if a.count==2 && a[1]=="control"{
+    pcLast=clock
+    let mask=buttons.reduce(0){$0 | (1 << $1)}
+    let values=[leftX,leftY,rightX,rightY].map{String(Int($0*100))}
+    return ("text/plain",values.joined(separator:",")+","+String(mask))
+   }
+   return ("","404")
+  }
   if a.count==1 || (a.count==2 && a[1]=="pad"){
    let display=a.count==1
-   guard let file=Bundle.main.url(forResource:display ? "TV":"Pad",withExtension:"html"),var html=try? String(contentsOf:file,encoding:.utf8) else{return ("","Нет файла")}
+   guard let file=Bundle.main.url(forResource:display ? (mode>=2 ? "Arena":"TV"):"Pad",withExtension:"html"),var html=try? String(contentsOf:file,encoding:.utf8) else{return ("","Нет файла")}
    let key=display ? ticket:"pad"
    html=html.replacingOccurrences(of:"__ROOM__",with:"/"+token).replacingOccurrences(of:"__KEY__",with:key)
+   if !display && mode>=2 {html=html.replacingOccurrences(of:"__ARENA__",with:"yes")}
    if display {html=html.replacingOccurrences(of:"__QR__",with:qr(url+"/pad")?.pngData()?.base64EncodedString() ?? "")}
    return ("text/html",html)
   }
   if a.count==3 && a[1]=="state" && a[2]==ticket{
    tv=clock
    let active=player>0 && clock-player<2
-   let data:[Double]=[Double(round),Double(mode),started ? 1:0,axis,active ? 1:0,clock-player<0.35 ? peer:0]
+   let data:[Double]=[Double(round),Double(mode),started ? 1:0,axis,active ? 1:0,clock-player<0.35 ? peer:0,axisY,clock-player<0.35 ? peerY:0]
    return ("application/json",String(decoding:try! JSONEncoder().encode(data),as:UTF8.self))
   }
-  if a.count==4 && a[1]=="move",let v=Double(a[3]),v.isFinite,abs(v)<=1,a[2].count<=48 {
+  if (a.count==4 || a.count==5) && a[1]=="move",let v=Double(a[3]),v.isFinite,abs(v)<=1,a[2].count<=48 {
    if player>0 && clock-player<2 && peerID != a[2]{return ("text/plain","busy")}
-   peerID=a[2];peer=v;player=clock;return ("text/plain","ok")
+   peerY=0;if a.count==5,let y=Double(a[4]),y.isFinite,abs(y)<=1{peerY=y};peerID=a[2];peer=v;player=clock;return ("text/plain","ok")
   }
   return ("","404")
  }

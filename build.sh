@@ -4,7 +4,7 @@ if [ -n "$newest" ]; then export DEVELOPER_DIR="$newest/Contents/Developer"; fi
 sdk=$(xcrun --sdk iphoneos --show-sdk-path)
 xcodebuild -version
 swiftc icons.swift -o icons
-for app in PocketOS AirConsole; do
+for app in AirConsole; do
   dir="build/$app/Payload/$app.app"
   mkdir -p "$dir"
   ./icons "$app" "$dir"
@@ -13,6 +13,6 @@ for app in PocketOS AirConsole; do
   plutil -lint "$dir/Info.plist"
   codesign -s - --force --timestamp=none "$dir"
   codesign --verify --strict "$dir"
-  (cd "build/$app" && /usr/bin/zip -qr "../../$app-1.0.ipa" Payload)
-  unzip -tq "$app-1.0.ipa"
+  (cd "build/$app" && /usr/bin/zip -qr "../../$app-2.0.ipa" Payload)
+  unzip -tq "$app-2.0.ipa"
 done

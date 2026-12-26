@@ -36,6 +36,7 @@ let orientations=["UIInterfaceOrientationPortrait","UIInterfaceOrientationLandsc
 let icons:[String:Any]=["CFBundlePrimaryIcon":["CFBundleIconFiles":["Icon120","Icon180","Icon152","Icon167"]]]
 var info:[String:Any]=["CFBundleIdentifier":"local.orbitlab."+name.lowercased(),"CFBundleExecutable":name,"CFBundleName":name,"CFBundleDisplayName":name,"CFBundlePackageType":"APPL","CFBundleInfoDictionaryVersion":"6.0","CFBundleVersion":"1","CFBundleShortVersionString":"1.0","CFBundleDevelopmentRegion":"ru","CFBundleIcons":icons,"CFBundleIcons~ipad":icons,"MinimumOSVersion":"16.0","UIDeviceFamily":[1,2],"LSRequiresIPhoneOS":true,"CFBundleSupportedPlatforms":["iPhoneOS"],"UILaunchScreen":[String:Any](),"UISupportedInterfaceOrientations":orientations,"UISupportedInterfaceOrientations~ipad":orientations]
 if pad {
+ info["CFBundleShortVersionString"]="2.0";info["CFBundleVersion"]="2"
  info["NSLocalNetworkUsageDescription"]="Подключение телевизора и второго игрока по Wi-Fi."
  info["NSMotionUsageDescription"]="Управление движением с помощью наклона телефона."
 }
