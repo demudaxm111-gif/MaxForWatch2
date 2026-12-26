@@ -75,6 +75,26 @@ let sampleSource = """
         precondition(draw.status == .completed)
         let pixels = host.scratch.contents().assumingMemoryBound(to:UInt32.self)
         precondition(pixels[32*64+32] == 0xffffff00 && pixels[0] == 0xff000000)
-        print("GPU PASS: triangle readback, four texture formats, five queues and complete readback")
+guard let eventPtr = fenceOpen(ptr,0,1) else { fatalError("No shared event") }
+        defer { fenceClose(eventPtr) }
+        let event = Unmanaged<AnyObject>.fromOpaque(eventPtr).takeUnretainedValue() as! MTLSharedEvent
+        let producer = host.begin(queue:queueCreate(ptr,2),allocator:allocatorCreate(ptr,2))!
+        let consumer = host.begin(queue:queueCreate(ptr,0),allocator:allocatorCreate(ptr,0))!
+        let fill = producer.makeBlitCommandEncoder()!
+        fill.fill(buffer:host.scratch,range:0..<256,value:37)
+        fill.endEncoding()
+        producer.encodeSignalEvent(event,value:1)
+        consumer.encodeWaitForEvent(event,value:1)
+        let copy = consumer.makeBlitCommandEncoder()!
+        let next = host.device.makeBuffer(length:256,options:.storageModeShared)!
+        copy.copy(from:host.scratch,sourceOffset:0,to:next,destinationOffset:0,size:256)
+        copy.endEncoding()
+        consumer.encodeSignalEvent(event,value:2)
+        producer.commit()
+        consumer.commit()
+        consumer.waitUntilCompleted()
+        precondition(consumer.status == .completed && event.signaledValue == 2)
+        precondition((0..<256).allSatisfy { next.contents().assumingMemoryBound(to:UInt8.self)[$0] == 37 })
+        print("GPU PASS: cross-queue visibility, triangle readback, four texture formats, five queues and complete readback")
     }
 }
